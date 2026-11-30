@@ -420,6 +420,111 @@ test('renderMarkdown evaluates safe card helper expressions', () => {
   assert.equal(html.includes('raw-markup'), false);
 });
 
+test('renderMarkdown renders static form controls in cards', () => {
+  const input = [
+    '<box>',
+    '<label>助手名称</label>',
+    '<input value="Claude Opus" placeholder="名称"/>',
+    '<select value="Codex" options={["Claude Code","Codex"].map(v=>({label:v,value:v}))}/>',
+    '<slider min={1} max={8} value={4}/>',
+    '<textarea value="多行说明" rows={3}/>',
+    '<checkbox checked={true} lineThrough>启用</checkbox>',
+    '<button size="sm" variant="outline" block><icon name="plus" size="sm"/> 保存</button>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card-label"[^>]*>助手名称<\/div>/);
+  assert.match(html, /class="rich-card-input"[^>]*>Claude Opus</);
+  assert.match(html, /class="rich-card-select-value"[^>]*>Codex</);
+  assert.match(html, /class="rich-card-slider"/);
+  assert.match(html, /class="rich-card-textarea"[^>]*>多行说明</);
+  assert.match(html, /class="rich-card-checkbox-box is-checked"/);
+  assert.match(html, /class="rich-card-button[^"]*is-block/);
+  assert.match(html, /保存/);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown renders selected choices in segmented and radio controls', () => {
+  const input = [
+    '<card gap={2}>',
+    '<segmented-control value="cloud" options={[{label:"Local",value:"local"},{label:"Cloud",value:"cloud"}]}/>',
+    '<radio-group value="24">',
+    '<radio value="0">不缓存</radio>',
+    '<radio value="24">缓存 24 小时</radio>',
+    '</radio-group>',
+    '</card>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /class="rich-card-segment is-active"[^>]*>Cloud</);
+  assert.match(html, /class="rich-card-segment"[^>]*>Local</);
+  assert.match(html, /class="rich-card-radio is-active"/);
+  assert.match(html, /缓存 24 小时/);
+  assert.equal((html.match(/is-active/g) ?? []).length, 2);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown renders lists, badges, pressables and standalone components', () => {
+  const input = [
+    '<box>',
+    '<list marker="number">',
+    '<list-item><text>第一项</text></list-item>',
+    '<list-item><text>第二项</text></list-item>',
+    '</list>',
+    '<badge color="success">本地运行</badge>',
+    '<pressable border padding={2}><text>可点击区域</text></pressable>',
+    '</box>',
+    '<caption>独立说明文字</caption>',
+    '<segmented-control value="a" options={[{label:"A",value:"a"}]}/>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /class="rich-card-list"/);
+  assert.match(html, /class="rich-card-list-marker"[^>]*>1</);
+  assert.match(html, /class="rich-card-list-marker"[^>]*>2</);
+  assert.match(html, /class="rich-card-badge"/);
+  assert.match(html, /class="rich-card-pressable"/);
+  assert.match(html, /<div class="rich-card-caption"[^>]*>独立说明文字<\/div>/);
+  assert.match(html, /class="rich-card-segment is-active"[^>]*>A</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown evaluates Object values and flatMap in card expressions', () => {
+  const input = [
+    '{@body',
+    'const groups = [{items:["a","b"]},{items:["c"]}];',
+    'const [done,setDone] = useState({0:true,1:false});',
+    'const allItems = groups.flatMap(g => g.items);',
+    '}',
+    '<box>',
+    '<text>{Object.values(done).filter(Boolean).length}/{allItems.length}</text>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card-text"[^>]*>1\/3<\/div>/);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown supports spread in body declarations', () => {
+  const input = [
+    '{@body',
+    'const base = [{id:1},{id:2}];',
+    'const extra = [{id:3}];',
+    'const all = [...base, ...extra].map(w => ({...w, label: "W" + w.id}));',
+    '}',
+    '<box>',
+    '{#each all as w}<text>{w.label}</text>{/each}',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, />W1</);
+  assert.match(html, />W3</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
 test('renderMarkdown keeps pipes inside table code spans', () => {
   const html = renderMarkdown('| a | b |\n|---|---|\n| `x | y` | z |');
   assert.match(html, /<td><code>x \| y<\/code><\/td>/);

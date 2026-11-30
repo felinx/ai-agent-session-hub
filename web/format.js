@@ -131,7 +131,14 @@ function rawBlockEnd(lines, start, tag, selfClosing) {
 // Everything else falls back to the escaped source block. SVG shapes and simple
 // {#each}/{#if} blocks are supported; arbitrary markup, scripts, event handlers and
 // remote URLs are not.
-const COMPONENT_ROOT_TAGS = new Set(['box', 'card', 'row', 'column', 'grid']);
+const COMPONENT_ROOT_TAGS = new Set([
+  'box', 'card', 'row', 'column', 'grid', 'grid-item',
+  'title', 'text', 'caption', 'spacer', 'divider', 'icon', 'svg',
+  'button', 'checkbox', 'label', 'input', 'select', 'slider', 'textarea',
+  'radio', 'radio-group', 'segmented-control', 'pressable', 'list', 'list-item', 'badge'
+]);
+const SELF_FRAMED_ROOT_TAGS = new Set(['box', 'card', 'row', 'column', 'grid']);
+const PLAIN_ROOT_TAGS = new Set(['caption', 'text', 'title', 'spacer', 'divider', 'svg', 'icon']);
 const FORBIDDEN_IDENTIFIERS = new Set(['__proto__', 'constructor', 'prototype']);
 const EXPRESSION_MAX_LENGTH = 4000;
 const MAX_EACH_ITEMS = 500;
@@ -476,6 +483,10 @@ function componentBlockEnd(lines, start, tag, selfClosing) {
 
 const MATH_MARKER = Object.freeze({ builtin: 'Math' });
 const ARRAY_MARKER = Object.freeze({ builtin: 'Array' });
+const OBJECT_MARKER = Object.freeze({ builtin: 'Object' });
+const BOOLEAN_MARKER = Object.freeze({ builtin: 'Boolean' });
+const STRING_MARKER = Object.freeze({ builtin: 'String' });
+const NUMBER_MARKER = Object.freeze({ builtin: 'Number' });
 const MATH_CONSTANTS = Object.freeze({ PI: Math.PI, E: Math.E });
 const MATH_FUNCTIONS = Object.freeze({
   abs: Math.abs,
@@ -559,7 +570,15 @@ function evaluateExpression(source, context) {
       return values;
     }
     while (true) {
-      values.push(parseConditional());
+      skip();
+      if (text.startsWith('...', index)) {
+        index += 3;
+        const spread = parseConditional();
+        if (Array.isArray(spread)) values.push(...spread.slice(0, MAX_EACH_ITEMS));
+        else if (spread !== undefined && spread !== null) values.push(spread);
+      } else {
+        values.push(parseConditional());
+      }
       skip();
       if (text[index] === ',') {
         index++;
@@ -583,14 +602,42 @@ function evaluateExpression(source, context) {
     }
     while (true) {
       skip();
+      if (text.startsWith('...', index)) {
+        index += 3;
+        const spread = parseConditional();
+        if (spread && typeof spread === 'object' && !Array.isArray(spread)) {
+          for (const [key, value] of Object.entries(spread)) {
+            if (FORBIDDEN_IDENTIFIERS.has(key)) throw new Error('forbidden object key');
+            object[key] = value;
+          }
+        }
+        skip();
+        if (text[index] === ',') {
+          index++;
+          continue;
+        }
+        if (text[index] === '}') {
+          index++;
+          return object;
+        }
+        throw new Error('expected , or }');
+      }
+
       let key;
       if (text[index] === '"' || text[index] === "'") {
         key = parseString(text[index]);
       } else {
         const identifier = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
-        if (!identifier) throw new Error('invalid object key');
-        key = identifier[0];
-        index += key.length;
+        const numeric = /^\d+/.exec(text.slice(index));
+        if (identifier) {
+          key = identifier[0];
+          index += key.length;
+        } else if (numeric) {
+          key = numeric[0];
+          index += key.length;
+        } else {
+          throw new Error('invalid object key');
+        }
       }
       if (FORBIDDEN_IDENTIFIERS.has(key)) throw new Error('forbidden object key');
       skip();
@@ -747,8 +794,21 @@ function evaluateExpression(source, context) {
     if (value === MATH_MARKER) {
       return Object.hasOwn(MATH_CONSTANTS, name) ? MATH_CONSTANTS[name] : { __method: name };
     }
-    if (value === ARRAY_MARKER) return { __method: name };
+    if (value === ARRAY_MARKER || value === OBJECT_MARKER) return { __method: name };
     return value[name];
+  }
+
+  function isCallable(value) {
+    return !!value && (value.__arrow === true ||
+      value === BOOLEAN_MARKER || value === STRING_MARKER || value === NUMBER_MARKER);
+  }
+
+  function invokeCallback(callback, args) {
+    if (callback && callback.__arrow === true) return callback.call(args);
+    if (callback === BOOLEAN_MARKER) return Boolean(args[0]);
+    if (callback === STRING_MARKER) return args[0] === undefined ? '' : String(args[0]);
+    if (callback === NUMBER_MARKER) return args[0] === undefined ? 0 : Number(args[0]);
+    return undefined;
   }
 
   function arrayFrom(args) {
@@ -766,16 +826,16 @@ function evaluateExpression(source, context) {
     } else {
       return [];
     }
-    if (mapper && mapper.__arrow) {
-      return values.map((item, position) => mapper.call([item, position]));
+    if (isCallable(mapper)) {
+      return values.map((item, position) => invokeCallback(mapper, [item, position]));
     }
     return values;
   }
 
   function callArrayMethod(owner, prop, args) {
     const callback = args[0];
-    const isCallback = !!callback && callback.__arrow === true;
-    const invoke = (item, position) => callback.call([item, position]);
+    const isCallback = isCallable(callback);
+    const invoke = (item, position) => invokeCallback(callback, [item, position]);
 
     if (prop === 'reduce') {
       if (!isCallback) return undefined;
@@ -790,7 +850,7 @@ function evaluateExpression(source, context) {
         start = 1;
       }
       for (let i = start; i < owner.length; i++) {
-        accumulator = callback.call([accumulator, owner[i], i]);
+        accumulator = invokeCallback(callback, [accumulator, owner[i], i]);
       }
       return accumulator;
     }
@@ -798,6 +858,8 @@ function evaluateExpression(source, context) {
     switch (prop) {
       case 'map':
         return isCallback ? owner.map((item, position) => invoke(item, position)) : [];
+      case 'flatMap':
+        return isCallback ? owner.flatMap((item, position) => invoke(item, position)) : owner.slice();
       case 'filter':
         return isCallback ? owner.filter((item, position) => Boolean(invoke(item, position))) : [];
       case 'find':
@@ -866,6 +928,16 @@ function evaluateExpression(source, context) {
     if (owner === ARRAY_MARKER) {
       return prop === 'from' ? arrayFrom(args) : undefined;
     }
+    if (owner === OBJECT_MARKER) {
+      const target = args[0];
+      if (!target || typeof target !== 'object') {
+        return prop === 'values' || prop === 'keys' || prop === 'entries' ? [] : undefined;
+      }
+      if (prop === 'values') return Object.values(target);
+      if (prop === 'keys') return Object.keys(target);
+      if (prop === 'entries') return Object.entries(target);
+      return undefined;
+    }
     if (Array.isArray(owner)) return callArrayMethod(owner, prop, args);
     if (typeof owner === 'string') return callStringMethod(owner, prop, args);
     if (typeof owner === 'number' && prop === 'toFixed') {
@@ -921,6 +993,9 @@ function evaluateExpression(source, context) {
       if (text[index] === '(') {
         const args = parseArguments();
         if (value && value.__arrow === true) value = value.call(args);
+        else if (value === BOOLEAN_MARKER) value = Boolean(args[0]);
+        else if (value === STRING_MARKER) value = args[0] === undefined ? '' : String(args[0]);
+        else if (value === NUMBER_MARKER) value = args[0] === undefined ? 0 : Number(args[0]);
         else if (owner !== null && prop !== null) value = callProperty(owner, prop, args);
         else throw new Error('unsupported call');
         owner = null;
@@ -985,6 +1060,22 @@ function evaluateExpression(source, context) {
       if (name === 'Array') {
         index += name.length;
         return ARRAY_MARKER;
+      }
+      if (name === 'Object') {
+        index += name.length;
+        return OBJECT_MARKER;
+      }
+      if (name === 'Boolean') {
+        index += name.length;
+        return BOOLEAN_MARKER;
+      }
+      if (name === 'String') {
+        index += name.length;
+        return STRING_MARKER;
+      }
+      if (name === 'Number') {
+        index += name.length;
+        return NUMBER_MARKER;
       }
       index += name.length;
       skip();
@@ -1475,6 +1566,292 @@ function renderCardIcon(node, context) {
     `${paths}</svg>`;
 }
 
+function displayText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function tintColor(color) {
+  if (/^#[0-9a-f]{6}$/i.test(color)) return `${color}1f`;
+  return 'rgba(127,127,127,0.14)';
+}
+
+function normalizeOptions(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(option => option && typeof option === 'object')
+    .slice(0, MAX_EACH_ITEMS)
+    .map(option => ({
+      label: option.label ?? option.value,
+      value: option.value ?? option.label
+    }))
+    .filter(option => option.label !== undefined || option.value !== undefined);
+}
+
+function cardTheme(context) {
+  return context.theme === 'dark' ? 'dark' : 'light';
+}
+
+function renderCardLabel(node, context) {
+  return `<div class="rich-card-label">${renderInlineContent(node, context)}</div>`;
+}
+
+function renderCardBadge(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const tone = resolveColor(attrs.get('color'), theme) ??
+    resolveColor('primary', theme) ?? '#16867e';
+  const styles = [`background-color:${tintColor(tone)}`, `color:${tone}`];
+  return `<span class="rich-card-badge" style="${styleString(styles)}">` +
+    `${renderInlineContent(node, context)}</span>`;
+}
+
+function renderCardButton(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const variant = String(attrs.get('variant') ?? 'solid').toLowerCase();
+  const size = String(attrs.get('size') ?? 'md').toLowerCase();
+  const tone = resolveColor(attrs.get('color'), theme) ??
+    resolveColor('primary', theme) ?? '#16867e';
+  const muted = resolveColor('secondary', theme) ?? '#64748b';
+  const border = resolveColor('border', theme) ?? '#e2e8f0';
+  const styles = [
+    'display:inline-flex',
+    'align-items:center',
+    'justify-content:center',
+    'gap:6px',
+    'box-sizing:border-box',
+    'border-radius:10px',
+    'font-weight:600'
+  ];
+
+  if (variant === 'outline') {
+    styles.push('background-color:transparent', `border:1px solid ${border}`, `color:${tone}`);
+  } else if (variant === 'ghost') {
+    styles.push('background-color:transparent', 'border:1px solid transparent', `color:${muted}`);
+  } else {
+    styles.push(`background-color:${tone}`, 'border:1px solid transparent', 'color:#ffffff');
+  }
+
+  if (size === 'sm') styles.push('font-size:12px', 'padding:6px 10px');
+  else if (size === 'lg') styles.push('font-size:15px', 'padding:10px 18px');
+  else styles.push('font-size:13px', 'padding:8px 14px');
+
+  const block = attrs.get('block') === true || attrs.get('full-width') === true;
+  if (block) styles.push('width:100%');
+  if (attrs.get('disabled') === true) styles.push('opacity:0.55');
+
+  const cls = block ? 'rich-card-button is-block' : 'rich-card-button';
+  return `<div class="${cls}" style="${styleString(styles)}">` +
+    `${renderCardChildren(node.children, context)}</div>`;
+}
+
+function renderCardCheckbox(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const checked = attrs.get('checked') === true;
+  const strike = attrs.get('line-through') === true;
+  const tone = resolveColor('primary', theme) ?? '#16867e';
+  const border = resolveColor('border', theme) ?? '#cbd5e1';
+  const boxStyle = checked
+    ? `background-color:${tone};border-color:${tone};color:#ffffff`
+    : `background-color:transparent;border-color:${border};color:transparent`;
+  return `<div class="rich-card-checkbox">` +
+    `<span class="rich-card-checkbox-box${checked ? ' is-checked' : ''}" ` +
+    `style="${boxStyle}">✓</span>` +
+    `<div class="rich-card-checkbox-content${strike ? ' is-struck' : ''}">` +
+    `${renderCardChildren(node.children, context)}</div></div>`;
+}
+
+function renderCardInput(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const raw = attrs.get('value');
+  const muted = raw === undefined || raw === null || raw === '';
+  const text = muted ? displayText(attrs.get('placeholder')) : displayText(raw);
+  const styles = [
+    `border:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`,
+    `background-color:${resolveColor('background', theme) ?? '#ffffff'}`,
+    `color:${muted ? (resolveColor('muted', theme) ?? '#64748b') : (resolveColor('text', theme) ?? '#1e293b')}`,
+    'border-radius:8px',
+    'padding:8px 10px',
+    'font-size:13px',
+    'min-height:18px',
+    'box-sizing:border-box'
+  ];
+  return `<div class="rich-card-input${muted ? ' is-placeholder' : ''}" ` +
+    `style="${styleString(styles)}">${escapeHtml(text)}</div>`;
+}
+
+function renderCardTextarea(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const raw = attrs.get('value');
+  const muted = raw === undefined || raw === null || raw === '';
+  const text = muted ? displayText(attrs.get('placeholder')) : displayText(raw);
+  const styles = [
+    `border:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`,
+    `background-color:${resolveColor('background', theme) ?? '#ffffff'}`,
+    `color:${muted ? (resolveColor('muted', theme) ?? '#64748b') : (resolveColor('text', theme) ?? '#1e293b')}`,
+    'border-radius:8px',
+    'padding:8px 10px',
+    'font-size:13px',
+    'box-sizing:border-box',
+    'white-space:pre-wrap'
+  ];
+  return `<div class="rich-card-textarea${muted ? ' is-placeholder' : ''}" ` +
+    `style="${styleString(styles)}">${escapeHtml(text)}</div>`;
+}
+
+function renderCardSelect(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const value = displayText(attrs.get('value'));
+  const options = normalizeOptions(attrs.get('options'));
+  const selected = options.find(option => String(option.value) === value);
+  const label = selected ? displayText(selected.label) : value;
+  const styles = [
+    `border:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`,
+    `background-color:${resolveColor('background', theme) ?? '#ffffff'}`,
+    `color:${resolveColor('text', theme) ?? '#1e293b'}`,
+    'border-radius:8px',
+    'padding:8px 10px',
+    'font-size:13px',
+    'box-sizing:border-box'
+  ];
+  return `<div class="rich-card-select" style="${styleString(styles)}">` +
+    `<span class="rich-card-select-value">${escapeHtml(label)}</span>` +
+    `<span class="rich-card-select-arrow">▾</span></div>`;
+}
+
+function renderCardSlider(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const tone = resolveColor('primary', theme) ?? '#16867e';
+  const track = resolveColor('border', theme) ?? '#e2e8f0';
+  const min = asNumber(attrs.get('min')) ?? 0;
+  const requestedMax = asNumber(attrs.get('max')) ?? 100;
+  const max = requestedMax > min ? requestedMax : min + 1;
+  const value = asNumber(attrs.get('value')) ?? min;
+  const percent = Math.round(Math.max(0, Math.min(1, (value - min) / (max - min))) * 100);
+  return `<div class="rich-card-slider">` +
+    `<div class="rich-card-slider-track" style="background-color:${track}">` +
+    `<div class="rich-card-slider-fill" style="width:${percent}%;background-color:${tone}"></div></div>` +
+    `<span class="rich-card-slider-knob" style="left:${percent}%;border-color:${tone}"></span>` +
+    `</div>`;
+}
+
+function renderCardRadioGroup(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const direction = String(attrs.get('direction') ?? 'col').toLowerCase();
+  const scope = { ...context, __radioValue: attrs.get('value') };
+  const styles = [
+    'display:flex',
+    `flex-direction:${direction === 'row' ? 'row' : 'column'}`,
+    'gap:8px'
+  ];
+  return `<div class="rich-card-radio-group" style="${styleString(styles)}">` +
+    `${renderCardChildren(node.children, scope)}</div>`;
+}
+
+function renderCardRadio(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const value = attrs.get('value');
+  const active = attrs.get('checked') === true ||
+    (context.__radioValue !== undefined && String(value) === String(context.__radioValue));
+  const tone = resolveColor('primary', theme) ?? '#16867e';
+  const border = resolveColor('border', theme) ?? '#cbd5e1';
+  const dotStyle = active
+    ? `border-color:${tone};background-color:${tone};box-shadow:inset 0 0 0 3px ${resolveColor('background', theme) ?? '#ffffff'}`
+    : `border-color:${border};background-color:transparent`;
+  return `<div class="rich-card-radio${active ? ' is-active' : ''}">` +
+    `<span class="rich-card-radio-dot" style="${dotStyle}"></span>` +
+    `<div class="rich-card-radio-content">${renderCardChildren(node.children, context)}</div></div>`;
+}
+
+function renderCardSegmentedControl(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const value = displayText(attrs.get('value'));
+  const options = normalizeOptions(attrs.get('options'));
+  const tone = resolveColor('primary', theme) ?? '#16867e';
+  const muted = resolveColor('muted', theme) ?? '#64748b';
+  const border = resolveColor('border', theme) ?? '#e2e8f0';
+
+  if (options.length === 0) {
+    return `<div class="rich-card-segmented">${renderCardChildren(node.children, context)}</div>`;
+  }
+
+  const segments = options.map(option => {
+    const active = String(option.value) === value;
+    const styles = active
+      ? [`background-color:${tone}`, 'color:#ffffff']
+      : ['background-color:transparent', `color:${muted}`];
+    return `<span class="rich-card-segment${active ? ' is-active' : ''}" ` +
+      `style="${styleString(styles)}">${escapeHtml(displayText(option.label))}</span>`;
+  }).join('');
+
+  return `<div class="rich-card-segmented" ` +
+    `style="border:1px solid ${border};background-color:${resolveColor('surface-secondary', theme) ?? '#eef2f6'}">` +
+    `${segments}</div>`;
+}
+
+function renderCardPressable(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const styles = [
+    'display:flex',
+    'flex-direction:column',
+    'box-sizing:border-box',
+    'min-width:0'
+  ];
+  applyContainerPaint(styles, attrs, theme);
+  return `<div class="rich-card-pressable" style="${styleString(styles)}">` +
+    `${renderCardChildren(node.children, { ...context, theme })}</div>`;
+}
+
+function renderCardList(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const marker = String(attrs.get('marker') ?? 'dot').toLowerCase();
+  const connector = String(attrs.get('connector') ?? '').toLowerCase();
+  const styles = ['display:flex', 'flex-direction:column', `gap:${spacingValue(attrs.get('gap')) ?? '8px'}`];
+  if (connector === 'solid') {
+    styles.push(`border-left:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`, 'padding-left:12px');
+  }
+
+  let html = '';
+  let index = 0;
+  for (const child of node.children) {
+    if (child.type === 'tag' && child.name === 'list-item') {
+      html += renderCardListItem(child, { ...context, theme, __listMarker: marker, __listIndex: index });
+      index++;
+    } else if (!(child.type === 'text' && !child.value.trim())) {
+      html += renderCardChildren([child], { ...context, theme });
+    }
+  }
+
+  return `<div class="rich-card-list" style="${styleString(styles)}">${html}</div>`;
+}
+
+function renderCardListItem(node, context) {
+  const theme = cardTheme(context);
+  const marker = context.__listMarker ?? 'dot';
+  const index = context.__listIndex ?? 0;
+  const tone = resolveColor('primary', theme) ?? '#16867e';
+  const muted = resolveColor('muted', theme) ?? '#64748b';
+  const markerStyle = marker === 'number'
+    ? `color:${muted};font-size:12px;font-weight:600;min-width:16px;text-align:right`
+    : `color:${tone};font-size:16px;line-height:1.2;min-width:16px;text-align:center`;
+  const markerText = marker === 'number' ? String(index + 1) : '•';
+  return `<div class="rich-card-list-item">` +
+    `<span class="rich-card-list-marker" style="${markerStyle}">${markerText}</span>` +
+    `<div class="rich-card-list-content">${renderCardChildren(node.children, context)}</div></div>`;
+}
+
+
 function svgPaintAttrs(attrs) {
   const parts = [];
   const fill = asColor(attrs.get('fill'));
@@ -1632,18 +2009,38 @@ function renderCardSvg(node, context) {
 }
 
 function renderCardElement(node, context, root = false) {
-  if (node.name === 'grid') return renderCardGrid(node, context, root);
-  if (node.name === 'box' || node.name === 'card' || node.name === 'row' ||
+  let html;
+
+  if (node.name === 'grid') html = renderCardGrid(node, context, root);
+  else if (node.name === 'box' || node.name === 'card' || node.name === 'row' ||
       node.name === 'column' || node.name === 'grid-item') {
-    return renderCardContainer(node, context, root);
+    html = renderCardContainer(node, context, root);
+  } else if (node.name === 'title' || node.name === 'text') html = renderCardText(node, context);
+  else if (node.name === 'caption') html = renderCardCaption(node, context);
+  else if (node.name === 'spacer') html = renderCardSpacer(node, context);
+  else if (node.name === 'divider') html = renderCardDivider(node, context);
+  else if (node.name === 'icon') html = renderCardIcon(node, context);
+  else if (node.name === 'svg') html = renderCardSvg(node, context);
+  else if (node.name === 'button') html = renderCardButton(node, context);
+  else if (node.name === 'checkbox') html = renderCardCheckbox(node, context);
+  else if (node.name === 'label') html = renderCardLabel(node, context);
+  else if (node.name === 'input') html = renderCardInput(node, context);
+  else if (node.name === 'select') html = renderCardSelect(node, context);
+  else if (node.name === 'slider') html = renderCardSlider(node, context);
+  else if (node.name === 'textarea') html = renderCardTextarea(node, context);
+  else if (node.name === 'radio') html = renderCardRadio(node, context);
+  else if (node.name === 'radio-group') html = renderCardRadioGroup(node, context);
+  else if (node.name === 'segmented-control') html = renderCardSegmentedControl(node, context);
+  else if (node.name === 'pressable') html = renderCardPressable(node, context);
+  else if (node.name === 'list') html = renderCardList(node, context);
+  else if (node.name === 'list-item') html = renderCardListItem(node, context);
+  else if (node.name === 'badge') html = renderCardBadge(node, context);
+  else throw new Error(`unsupported component: ${node.name}`);
+
+  if (root && !SELF_FRAMED_ROOT_TAGS.has(node.name) && !PLAIN_ROOT_TAGS.has(node.name)) {
+    html = `<div class="rich-card" style="align-items:stretch">${html}</div>`;
   }
-  if (node.name === 'title' || node.name === 'text') return renderCardText(node, context);
-  if (node.name === 'caption') return renderCardCaption(node, context);
-  if (node.name === 'spacer') return renderCardSpacer(node, context);
-  if (node.name === 'divider') return renderCardDivider(node, context);
-  if (node.name === 'icon') return renderCardIcon(node, context);
-  if (node.name === 'svg') return renderCardSvg(node, context);
-  throw new Error(`unsupported component: ${node.name}`);
+  return html;
 }
 
 function renderComponentBlock(source, context = {}) {
