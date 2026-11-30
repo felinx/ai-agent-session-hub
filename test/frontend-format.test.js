@@ -101,3 +101,66 @@ test('renderMarkdown renders remote images as external links instead of img tags
     /<a class="image-external" href="https:\/\/img\.shields\.io\/npm\/v\/dsh-lark-channel" target="_blank" rel="noopener noreferrer" title="https:\/\/img\.shields\.io\/npm\/v\/dsh-lark-channel">npm<\/a>/
   );
 });
+
+test('renderMarkdown renders GFM tables with inline formatting and alignment', () => {
+  const html = renderMarkdown([
+    '| Slogan | 表达侧重点 | 特点 |',
+    '|---|:---:|---|',
+    '| Get Things Done with AI. | AI 赋能 | 通俗，但定位宽泛 |',
+    '| `code` | **粗体** | 第三 |'
+  ].join('\n'));
+
+  assert.match(html, /<div class="table-wrap"><table>/);
+  assert.match(
+    html,
+    /<thead><tr><th>Slogan<\/th><th class="align-center">表达侧重点<\/th><th>特点<\/th><\/tr><\/thead>/
+  );
+  assert.match(html, /<tbody><tr><td>Get Things Done with AI\.<\/td>/);
+  assert.match(html, /<td><code>code<\/code><\/td>/);
+  assert.match(html, /<td class="align-center"><strong>粗体<\/strong><\/td>/);
+});
+
+test('renderMarkdown escapes raw HTML inside table cells', () => {
+  const html = renderMarkdown('| a |\n|---|\n| <img src=x onerror=alert(1)> |');
+  assert.equal(html.includes('<img'), false);
+  assert.match(html, /&lt;img/);
+});
+
+test('renderMarkdown keeps escaped pipes inside table cells', () => {
+  const html = renderMarkdown('| a | b |\n|---|---|\n| x \\| y | z |');
+  assert.match(html, /<td>x \| y<\/td>/);
+  assert.match(html, /<td>z<\/td>/);
+});
+
+test('renderMarkdown starts and ends a table without swallowing adjacent paragraphs', () => {
+  const html = renderMarkdown('说明\n| a | b |\n|---|---|\n| 1 | 2 |\n尾声');
+  assert.match(html, /<p>说明<\/p>/);
+  assert.match(html, /<table>/);
+  assert.match(html, /<p>尾声<\/p>/);
+});
+
+test('renderMarkdown renders markup component blocks as escaped preformatted text', () => {
+  const input = [
+    '<box background="#123b32" theme="dark" radius="xl" padding={6} align="center" gap={3}>',
+    '<svg viewBox="0 0 80 80" size="64px">',
+    '{#each [[40,17],[60,28.5]] as p,i}',
+    '<circle cx={p[0]} cy={p[1]} r="9.5" fill="#b6e9d5" opacity={.65+i*.07}/>',
+    '{/each}',
+    '</svg>',
+    '<title size="2xl" color="#ffffff">Hively 合粒</title>',
+    '</box>',
+    '',
+    '后面的说明'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<pre class="raw-markup"><code>/);
+  assert.match(html, /&lt;box background=&quot;#123b32&quot;/);
+  assert.match(html, /&lt;svg viewBox=&quot;0 0 80 80&quot; size=&quot;64px&quot;&gt;/);
+  assert.match(html, /\{#each \[\[40,17\],\[60,28\.5\]\] as p,i\}/);
+  assert.match(html, /&lt;\/box&gt;/);
+  assert.equal(html.includes('<box'), false);
+  assert.equal(html.includes('<circle'), false);
+  assert.equal(html.includes('<svg'), false);
+  assert.match(html, /<p>后面的说明<\/p>/);
+});

@@ -5,6 +5,12 @@ import { isLocalFilePath } from './links.js';
 
 const INLINE_CODE_PLACEHOLDER_RE = /\u0000(\d+)\u0000/g;
 const SAFE_HREF_RE = /^(https?:\/\/|mailto:|\/|\.\/|#)/i;
+const TABLE_SEPARATOR_CELL_RE = /^:?-{3,}:?$/;
+const RAW_TAG_RE = /^\s*<([a-zA-Z][\w-]*)(?:\s[^>]*)?\s*\/?>/;
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+]);
 
 export function escapeHtml(text) {
   return String(text ?? '')
@@ -46,12 +52,82 @@ function renderInline(escaped) {
   return text.replace(INLINE_CODE_PLACEHOLDER_RE, (_, index) => `<code>${codes[Number(index)]}</code>`);
 }
 
+function splitTableRow(line) {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
+
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\' && text[i + 1] === '|') {
+      current += '|';
+      i++;
+      continue;
+    }
+    if (text[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += text[i];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function tableAlignments(line, nextLine) {
+  if (typeof nextLine !== 'string' || !line.includes('|') || !nextLine.includes('|')) {
+    return null;
+  }
+  const header = splitTableRow(line);
+  const separator = splitTableRow(nextLine);
+  if (separator.length !== header.length) return null;
+  if (!separator.every(cell => TABLE_SEPARATOR_CELL_RE.test(cell))) return null;
+
+  return separator.map(cell => {
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
+function tableCell(value, alignment, tag) {
+  const cls = alignment === 'center' || alignment === 'right'
+    ? ` class="align-${alignment}"`
+    : '';
+  return `<${tag}${cls}>${renderInline(escapeHtml(value))}</${tag}>`;
+}
+
+function rawTagStart(line) {
+  const match = line.match(RAW_TAG_RE);
+  if (!match) return null;
+  const tag = match[1].toLowerCase();
+  return {
+    tag,
+    selfClosing: /\/>\s*$/.test(line) || VOID_TAGS.has(tag)
+  };
+}
+
+function rawBlockEnd(lines, start, tag, selfClosing) {
+  if (selfClosing) return start;
+  const closeRe = new RegExp(`</${tag}\\s*>`, 'i');
+  for (let i = start; i < lines.length; i++) {
+    if (closeRe.test(lines[i])) return i;
+    if (i > start && !lines[i].trim()) return i - 1;
+  }
+  return lines.length - 1;
+}
+
 function isBlockStart(line) {
   return /^\s*```/.test(line) ||
     /^\s{0,3}#{1,6}\s+/.test(line) ||
     /^\s{0,3}>/.test(line) ||
     /^\s*[-*+]\s+/.test(line) ||
-    /^\s*\d+[.)]\s+/.test(line);
+    /^\s*\d+[.)]\s+/.test(line) ||
+    !!rawTagStart(line);
 }
 
 export function renderMarkdown(input) {
@@ -122,8 +198,49 @@ export function renderMarkdown(input) {
       continue;
     }
 
+    const alignments = tableAlignments(line, lines[i + 1]);
+    if (alignments) {
+      const header = splitTableRow(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowLine = lines[i];
+        if (!rowLine.trim() || !rowLine.includes('|') || isBlockStart(rowLine)) break;
+        const cells = splitTableRow(rowLine);
+        if (cells.length < alignments.length) {
+          cells.push(...Array(alignments.length - cells.length).fill(''));
+        } else {
+          cells.length = alignments.length;
+        }
+        rows.push(cells);
+        i++;
+      }
+
+      const head = header
+        .map((cell, index) => tableCell(cell, alignments[index], 'th'))
+        .join('');
+      const body = rows.map(cells => (
+        `<tr>${cells.map((cell, index) => tableCell(cell, alignments[index], 'td')).join('')}</tr>`
+      )).join('');
+      html.push(
+        `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+      );
+      continue;
+    }
+
+    const raw = rawTagStart(line);
+    if (raw) {
+      const end = rawBlockEnd(lines, i, raw.tag, raw.selfClosing);
+      html.push(
+        `<pre class="raw-markup"><code>${escapeHtml(lines.slice(i, end + 1).join('\n'))}</code></pre>`
+      );
+      i = end + 1;
+      continue;
+    }
+
     const paragraph = [];
-    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i]) &&
+           !tableAlignments(lines[i], lines[i + 1])) {
       paragraph.push(renderInline(escapeHtml(lines[i])));
       i++;
     }

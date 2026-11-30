@@ -789,6 +789,50 @@ details[open] > summary.detail-toggle .chevron {
   background: none;
 }
 
+.markdown .table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  background: #f7f8fa;
+  font-weight: 600;
+}
+
+.markdown .align-center { text-align: center; }
+.markdown .align-right { text-align: right; }
+
+/* Unknown HTML-like component blocks are shown as escaped source instead of
+   collapsing into one unreadable paragraph. */
+.markdown pre.raw-markup {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #f7f8fa;
+  overflow-x: auto;
+  color: #52606d;
+  font-size: 12px;
+}
+
+.markdown pre.raw-markup code {
+  white-space: pre;
+}
+
 .markdown a {
   color: var(--accent);
 }
