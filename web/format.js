@@ -59,13 +59,19 @@ function splitTableRow(line) {
 
   const cells = [];
   let current = '';
+  let inCode = false;
   for (let i = 0; i < text.length; i++) {
+    if (text[i] === '`') {
+      inCode = !inCode;
+      current += text[i];
+      continue;
+    }
     if (text[i] === '\\' && text[i + 1] === '|') {
       current += '|';
       i++;
       continue;
     }
-    if (text[i] === '|') {
+    if (text[i] === '|' && !inCode) {
       cells.push(current.trim());
       current = '';
       continue;

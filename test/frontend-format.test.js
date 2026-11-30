@@ -164,3 +164,9 @@ test('renderMarkdown renders markup component blocks as escaped preformatted tex
   assert.equal(html.includes('<svg'), false);
   assert.match(html, /<p>后面的说明<\/p>/);
 });
+
+test('renderMarkdown keeps pipes inside table code spans', () => {
+  const html = renderMarkdown('| a | b |\n|---|---|\n| `x | y` | z |');
+  assert.match(html, /<td><code>x \| y<\/code><\/td>/);
+  assert.match(html, /<td>z<\/td>/);
+});
