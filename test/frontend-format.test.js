@@ -525,6 +525,55 @@ test('renderMarkdown supports spread in body declarations', () => {
   assert.equal(html.includes('raw-markup'), false);
 });
 
+test('renderMarkdown renders object padding attributes', () => {
+  const html = renderMarkdown('<box padding={{left:3,top:1}}>x</box>');
+  assert.match(html, /padding:4px 0 0 12px/);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown applies box sizing, clipping, wrapping and grid spans', () => {
+  const input = [
+    '<grid columns={2}>',
+    '<grid-item span={2}><box width="50%" height="40px" min-height="8px" clip>X</box></grid-item>',
+    '<row wrap="wrap"><text>a</text><text>b</text></row>',
+    '</grid>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /width:50%/);
+  assert.match(html, /height:40px/);
+  assert.match(html, /min-height:8px/);
+  assert.match(html, /overflow:hidden/);
+  assert.match(html, /flex-wrap:wrap/);
+  assert.match(html, /grid-column:span 2/);
+});
+
+test('renderMarkdown resolves extended theme tokens', () => {
+  const input = [
+    '<box theme="dark" background="surface-tertiary">',
+    '<icon name="circle-alert" color="warning"/>',
+    '<badge color="success">ok</badge>',
+    '<text color="destructive" tabularNums>{1}</text>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /background-color:#334155/);
+  assert.match(html, /color:#fbbf24/);
+  assert.match(html, /color:#34d399/);
+  assert.match(html, /color:#f87171/);
+  assert.match(html, /font-variant-numeric:tabular-nums/);
+});
+
+test('renderMarkdown renders additional icon names instead of the fallback dot', () => {
+  const html = renderMarkdown(
+    '<box><icon name="arrow-down"/><icon name="database"/><icon name="network"/></box>'
+  );
+  assert.equal((html.match(/<svg/g) ?? []).length, 3);
+  assert.equal(html.includes('r="3.5"'), false);
+  assert.match(html, /M12 4v16/);
+});
+
 test('renderMarkdown keeps pipes inside table code spans', () => {
   const html = renderMarkdown('| a | b |\n|---|---|\n| `x | y` | z |');
   assert.match(html, /<td><code>x \| y<\/code><\/td>/);
