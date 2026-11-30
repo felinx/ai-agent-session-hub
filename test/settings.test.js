@@ -40,6 +40,31 @@ test('partial updates persist without affecting other settings', () => {
   db.close();
 });
 
+test('stored settings from before the ChatGPT source enable it without overriding a subset', () => {
+  const db = freshDb();
+  const store = (enabledAgents) => {
+    db.prepare(`
+      INSERT INTO settings (key, value) VALUES ('app', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(JSON.stringify({
+      showEmptySessions: false,
+      showTempSessions: false,
+      enabledAgents,
+      language: 'auto'
+    }));
+  };
+
+  store(['workbuddy', 'claude', 'codex', 'dsh']);
+  assert.deepEqual(
+    getSettings(db).enabledAgents,
+    ['claude', 'codex', 'dsh', 'workbuddy', 'chatgpt']
+  );
+
+  store(['claude', 'workbuddy']);
+  assert.deepEqual(getSettings(db).enabledAgents, ['claude', 'workbuddy']);
+  db.close();
+});
+
 test('invalid setting values are rejected with stable error codes', () => {
   const db = freshDb();
   const cases = [

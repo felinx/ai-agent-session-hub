@@ -17,6 +17,10 @@ test('default values', () => {
   assert.equal(c.roots.codex, path.join(home, '.codex'));
   assert.equal(c.roots.dsh, path.join(home, '.dsh'));
   assert.equal(c.roots.workbuddy, path.join(home, '.workbuddy'));
+  assert.equal(
+    c.roots.chatgpt,
+    path.join(home, 'Library', 'Caches', 'Codex', 'Default', 'Cache', 'Cache_Data')
+  );
   assert.equal(c.roots.larkChannel, path.join(home, '.lark-channel'));
 });
 
@@ -27,7 +31,7 @@ test('environment variable overrides', () => {
     SESSION_HUB_DB: '/tmp/hub.db',
     SESSION_HUB_LOG_DIR: '/tmp/logs',
     CLAUDE_HOME: '/c', CODEX_HOME: '/x', DSH_HOME: '/d', LARK_CHANNEL_HOME: '/l',
-    WORKBUDDY_HOME: '/w'
+    WORKBUDDY_HOME: '/w', CHATGPT_CACHE_HOME: '/g'
   }, {});
   assert.equal(c.host, '0.0.0.0');
   assert.equal(c.port, 9000);
@@ -35,7 +39,8 @@ test('environment variable overrides', () => {
   assert.equal(c.logDir, '/tmp/logs');
   assert.equal(c.rebuild, false);
   assert.deepEqual(c.roots, {
-    claude: '/c', codex: '/x', dsh: '/d', workbuddy: '/w', larkChannel: '/l'
+    claude: '/c', codex: '/x', dsh: '/d', workbuddy: '/w',
+    chatgpt: '/g', larkChannel: '/l'
   });
 });
 

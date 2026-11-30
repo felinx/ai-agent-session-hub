@@ -6,7 +6,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { zstdCompressSync } from 'node:zlib';
+import { zstdCompressSync, brotliCompressSync } from 'node:zlib';
 import { openDb, initSchema, listSessions, eventsSince, getLastEventSeq } from '../src/db.js';
 import { saveSettings } from '../src/settings.js';
 import { syncOnce } from '../src/sync.js';
@@ -15,6 +15,7 @@ import { sessionId } from '../src/session-id.js';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const CLAUDE_ID = '11111111-1111-4111-8111-111111111111';
 const WORKBUDDY_ID = '44444444-4444-4444-8444-444444444444';
+const CHATGPT_ID = '55555555-5555-4555-8555-555555555555';
 const DSH_LINES = [
   { type: 'session', version: 4, id: 'session-33333333-3333-4333-8333-333333333333', createdAt: 1795000000000, cwd: '/tmp/dsh' },
   { type: 'user/message', seq: 1, time: 1795000001000, data: { id: 'u1', role: 'user', content: [{ type: 'text', text: '扩展这个库' }] } },
@@ -27,6 +28,8 @@ function setup() {
   const codexRoot = path.join(root, 'codex');
   const dshRoot = path.join(root, 'dsh');
   const workbuddyRoot = path.join(root, 'workbuddy');
+  const chatgptRoot = path.join(root, 'chatgpt-cache');
+  mkdirSync(chatgptRoot, { recursive: true });
 
   const claudeFile = path.join(claudeRoot, 'projects', 'p1', `${CLAUDE_ID}.jsonl`);
   mkdirSync(path.dirname(claudeFile), { recursive: true });
@@ -54,6 +57,7 @@ function setup() {
       codex: codexRoot,
       dsh: dshRoot,
       workbuddy: workbuddyRoot,
+      chatgpt: chatgptRoot,
       larkChannel: path.join(root, 'lark')
     }
   };
@@ -73,6 +77,30 @@ function writeDsh(file, lines) {
     file,
     zstdCompressSync(Buffer.from(lines.map(line => JSON.stringify(line)).join('\n')))
   );
+}
+
+function chatgptMessage(id, role, text, seconds) {
+  return {
+    id,
+    author: { role },
+    create_time: seconds,
+    content: { content_type: 'text', parts: [text] }
+  };
+}
+
+function writeChatgptEntry(dir, name, conversation) {
+  const key = Buffer.from(
+    '1/0/_dk_https://chatgpt.com https://chatgpt.com ' +
+    `https://chatgpt.com/backend-api/conversations/${conversation.conversation_id}?num_turns=10`
+  );
+  const body = brotliCompressSync(Buffer.from(JSON.stringify(conversation)));
+  const head = Buffer.alloc(24);
+  head.writeBigUInt64LE(0xfcfb6d1ba7725c30n, 0);
+  head.writeUInt32LE(5, 8);
+  head.writeUInt32LE(key.length, 12);
+  const file = path.join(dir, name);
+  writeFileSync(file, Buffer.concat([head, key, body]));
+  return file;
 }
 
 test('first sync writes sessions from all four sources', async () => {
@@ -195,6 +223,7 @@ test('nonexistent source roots still complete sync and produce warnings', async 
       codex: '/nonexistent/codex-root',
       dsh: '/nonexistent/dsh-root',
       workbuddy: '/nonexistent/workbuddy-root',
+      chatgpt: '/nonexistent/chatgpt-cache',
       larkChannel: '/nonexistent/lark-root'
     }
   };
@@ -365,4 +394,116 @@ test('a settle re-parse adds no duplicate session or turn events', async () => {
   const events = eventsSince(db, { since: head }).events;
   assert.deepEqual(events.map(event => event.type), ['sync.completed']);
   db.close();
+});
+
+test('a cached ChatGPT conversation is imported with cache metadata', async () => {
+  const { db, config } = setup();
+  const file = writeChatgptEntry(config.roots.chatgpt, 'a_0', {
+    conversation_id: CHATGPT_ID,
+    title: 'Hively - AI Workspace',
+    page_info: { has_previous_page: true, has_next_page: false },
+    messages: [
+      chatgptMessage('u1', 'user', '帮我做一个原型', 1795000100),
+      chatgptMessage('a1', 'assistant', '好的', 1795000101)
+    ]
+  });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(file, old, old);
+
+  const r = await syncOnce(db, config);
+  assert.equal(r.added, 5);
+
+  const row = db.prepare('SELECT * FROM sessions WHERE key = ?').get(`chatgpt:${CHATGPT_ID}`);
+  assert.equal(row.agent, 'chatgpt');
+  assert.equal(row.title, 'Hively - AI Workspace');
+  assert.equal(row.cwd, null);
+  assert.equal(row.message_count, 2);
+  assert.equal(row.created_at, 1795000100000);
+  assert.equal(row.updated_at, 1795000101000);
+  assert.equal(row.archived, 0);
+  assert.deepEqual(JSON.parse(row.extra_json), { chatgptCache: { pages: 1, partial: true } });
+
+  const messages = db.prepare(
+    'SELECT role, text FROM messages WHERE session_key = ? ORDER BY seq'
+  ).all(`chatgpt:${CHATGPT_ID}`).map(row => ({ role: row.role, text: row.text }));
+  assert.deepEqual(messages, [
+    { role: 'user', text: '帮我做一个原型' },
+    { role: 'assistant', text: '好的' }
+  ]);
+});
+
+test('a ChatGPT session survives cache eviction instead of being pruned or blanked', async () => {
+  const { db, config } = setup();
+  const file = writeChatgptEntry(config.roots.chatgpt, 'a_0', {
+    conversation_id: CHATGPT_ID,
+    title: 'Kept after eviction',
+    messages: [
+      chatgptMessage('u1', 'user', 'hello', 1795000200),
+      chatgptMessage('a1', 'assistant', 'hi', 1795000201)
+    ]
+  });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(file, old, old);
+
+  await syncOnce(db, config);
+  const head = getLastEventSeq(db);
+  unlinkSync(file);
+
+  const r = await syncOnce(db, config);
+  assert.equal(r.removed, 0);
+  assert.equal(r.updated, 0);
+  assert.equal(r.unchanged, 5);
+  assert.equal(db.prepare('SELECT count(*) c FROM sessions').get().c, 5);
+
+  const row = db.prepare('SELECT title, message_count FROM sessions WHERE key = ?')
+    .get(`chatgpt:${CHATGPT_ID}`);
+  assert.equal(row.title, 'Kept after eviction');
+  assert.equal(row.message_count, 2);
+  assert.deepEqual(
+    eventsSince(db, { since: head }).events.map(event => event.type),
+    ['sync.completed']
+  );
+
+  const again = await syncOnce(db, config);
+  assert.equal(again.unchanged, 5);
+  assert.equal(again.updated, 0);
+});
+
+test('a newly cached older page refreshes a ChatGPT session', async () => {
+  const { db, config } = setup();
+  const detail = writeChatgptEntry(config.roots.chatgpt, 'a_0', {
+    conversation_id: CHATGPT_ID,
+    title: 'Two pages',
+    page_info: { has_previous_page: true, has_next_page: false },
+    messages: [
+      chatgptMessage('u2', 'user', 'second question', 1795000302),
+      chatgptMessage('a2', 'assistant', 'second answer', 1795000303)
+    ]
+  });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(detail, old, old);
+
+  await syncOnce(db, config);
+  let row = db.prepare('SELECT message_count, extra_json FROM sessions WHERE key = ?')
+    .get(`chatgpt:${CHATGPT_ID}`);
+  assert.equal(row.message_count, 2);
+  assert.equal(JSON.parse(row.extra_json).chatgptCache.partial, true);
+
+  writeChatgptEntry(config.roots.chatgpt, 'b_0', {
+    conversation_id: CHATGPT_ID,
+    title: 'Two pages',
+    page_info: { has_previous_page: false, has_next_page: true },
+    messages: [
+      chatgptMessage('u1', 'user', 'first question', 1795000300),
+      chatgptMessage('a1', 'assistant', 'first answer', 1795000301)
+    ]
+  });
+
+  const r = await syncOnce(db, config);
+  assert.equal(r.updated, 1);
+  row = db.prepare('SELECT message_count, extra_json FROM sessions WHERE key = ?')
+    .get(`chatgpt:${CHATGPT_ID}`);
+  assert.equal(row.message_count, 4);
+  assert.equal(JSON.parse(row.extra_json).chatgptCache.pages, 2);
+  assert.equal(JSON.parse(row.extra_json).chatgptCache.partial, false);
 });

@@ -4,6 +4,7 @@ import { discoverClaude, parseClaude } from './sources/claude.js';
 import { discoverCodex, parseCodex } from './sources/codex.js';
 import { discoverDsh, parseDsh } from './sources/dsh.js';
 import { discoverWorkbuddy, parseWorkbuddy } from './sources/workbuddy.js';
+import { discoverChatgpt, parseChatgpt } from './sources/chatgpt.js';
 import { buildChatMap } from './sources/larkMap.js';
 import {
   getSyncMeta, hasSession, replaceSession, pruneMissing, appendEvent, pruneEvents
@@ -17,7 +18,10 @@ const SOURCES = [
   { agent: 'claude', discover: discoverClaude, parse: parseClaude },
   { agent: 'codex', discover: discoverCodex, parse: parseCodex },
   { agent: 'dsh', discover: discoverDsh, parse: parseDsh },
-  { agent: 'workbuddy', discover: discoverWorkbuddy, parse: parseWorkbuddy }
+  { agent: 'workbuddy', discover: discoverWorkbuddy, parse: parseWorkbuddy },
+  // The ChatGPT desktop cache is optional: a missing cache directory must not stop
+  // pruning for the other sources. Discovery still returns preserved sessions.
+  { agent: 'chatgpt', discover: discoverChatgpt, parse: parseChatgpt, optionalRoot: true }
 ];
 
 function getSessionMeta(db, sourcePath) {
@@ -58,14 +62,16 @@ export async function syncOnce(db, config, opts = {}) {
 
   const results = await Promise.all(sources.map(async source => {
     const root = config.roots[source.agent];
-    try {
-      await stat(root);
-    } catch {
-      warnings.push({ code: 'sourceRootUnavailable', params: { path: String(root) } });
-      return { ok: false, files: [] };
+    if (!source.optionalRoot) {
+      try {
+        await stat(root);
+      } catch {
+        warnings.push({ code: 'sourceRootUnavailable', params: { path: String(root) } });
+        return { ok: false, files: [] };
+      }
     }
     try {
-      return { ok: true, files: await source.discover(config) };
+      return { ok: true, files: await source.discover(config, { db }) };
     } catch (err) {
       warnings.push({
         code: 'sourceScanFailed',
@@ -115,6 +121,16 @@ export async function syncOnce(db, config, opts = {}) {
         });
         continue;
       }
+      if (!parsed) {
+        // Sessions kept after their source disappeared have nothing new to read. Move
+        // the settle bookkeeping forward so they are not retried on every scan.
+        if (settleDue && state) {
+          db.prepare('UPDATE sync_state SET last_synced_at = ? WHERE source_path = ?')
+            .run(Date.now(), file.sourcePath);
+        }
+        unchanged += 1;
+        continue;
+      }
 
       const key = `${file.agent}:${parsed.nativeId}`;
       const session = {
@@ -125,9 +141,9 @@ export async function syncOnce(db, config, opts = {}) {
         cwd: parsed.cwd ?? null,
         chatId: chatMap.get(key) ?? file.chatHint ?? null,
         createdAt: parsed.createdAt ?? null,
-        updatedAt: Math.floor(file.mtimeMs),
+        updatedAt: Math.floor(parsed.updatedAt ?? file.mtimeMs),
         sourcePath: file.sourcePath,
-        archived: file.archived ? 1 : 0,
+        archived: (parsed.archived ?? file.archived) ? 1 : 0,
         messageCount: parsed.messages.length,
         tokens: parsed.tokens ?? null,
         extraJson: JSON.stringify(parsed.extra ?? null)

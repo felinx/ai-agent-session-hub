@@ -34,6 +34,7 @@ test('runDoctor reports node, database, logs, sources, and server state', async 
       CODEX_HOME: missing,
       DSH_HOME: missing,
       WORKBUDDY_HOME: missing,
+      CHATGPT_CACHE_HOME: missing,
       LARK_CHANNEL_HOME: missing
     }, {}),
     port: await closedPort()
@@ -57,7 +58,10 @@ test('runDoctor reports node, database, logs, sources, and server state', async 
 test('runDoctor fails on an unsupported Node.js version', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'session-hub-doctor-'));
   const config = {
-    ...loadConfig({ SESSION_HUB_DB: path.join(dir, 'hub.db') }, {}),
+    ...loadConfig({
+      SESSION_HUB_DB: path.join(dir, 'hub.db'),
+      CHATGPT_CACHE_HOME: path.join(dir, 'missing')
+    }, {}),
     port: await closedPort()
   };
   const checks = await runDoctor({ config, nodeVersion: '20.11.0' });

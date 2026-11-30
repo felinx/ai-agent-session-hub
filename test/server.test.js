@@ -47,7 +47,7 @@ async function makeServer(extraSeed, extraFiles = {}, options = {}) {
     dbPath: '/tmp/session-hub-test/hub.db',
     roots: {
       claude: '/data/claude', codex: '/data/codex', dsh: '/data/dsh',
-      workbuddy: '/data/workbuddy', larkChannel: '/data/lark'
+      workbuddy: '/data/workbuddy', chatgpt: '/data/chatgpt', larkChannel: '/data/lark'
     }
   };
   const server = createServer({
@@ -142,12 +142,12 @@ test('GET /api/settings returns settings, agent metadata, and data file paths', 
   assert.deepEqual(body.settings, {
     showEmptySessions: false,
     showTempSessions: false,
-    enabledAgents: ['claude', 'codex', 'dsh', 'workbuddy'],
+    enabledAgents: ['claude', 'codex', 'dsh', 'workbuddy', 'chatgpt'],
     language: 'auto'
   });
   assert.deepEqual(
     body.agents.map(agent => agent.id),
-    ['claude', 'codex', 'dsh', 'workbuddy']
+    ['claude', 'codex', 'dsh', 'workbuddy', 'chatgpt']
   );
   assert.equal(body.dbPath, '/tmp/session-hub-test/hub.db');
   assert.equal(body.roots.workbuddy, '/data/workbuddy');

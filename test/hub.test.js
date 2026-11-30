@@ -18,6 +18,7 @@ function testConfig(dir) {
       CODEX_HOME: empty,
       DSH_HOME: empty,
       WORKBUDDY_HOME: empty,
+      CHATGPT_CACHE_HOME: empty,
       LARK_CHANNEL_HOME: empty
     }, {}),
     port: 0

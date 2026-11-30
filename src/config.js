@@ -26,6 +26,9 @@ export function loadConfig(env = process.env, options = {}) {
       codex: env.CODEX_HOME || path.join(home, '.codex'),
       dsh: env.DSH_HOME || path.join(home, '.dsh'),
       workbuddy: env.WORKBUDDY_HOME || path.join(home, '.workbuddy'),
+      chatgpt: env.CHATGPT_CACHE_HOME || path.join(
+        home, 'Library', 'Caches', 'Codex', 'Default', 'Cache', 'Cache_Data'
+      ),
       larkChannel: env.LARK_CHANNEL_HOME || path.join(home, '.lark-channel')
     }
   };

@@ -4,11 +4,16 @@ export const SUPPORTED_AGENTS = [
   { id: 'claude', name: 'Claude Code' },
   { id: 'codex', name: 'Codex' },
   { id: 'dsh', name: 'DeepSeek Harness' },
-  { id: 'workbuddy', name: 'WorkBuddy' }
+  { id: 'workbuddy', name: 'WorkBuddy' },
+  { id: 'chatgpt', name: 'ChatGPT Desktop' }
 ];
 
 const AGENT_IDS = SUPPORTED_AGENTS.map(agent => agent.id);
 const AGENT_ID_SET = new Set(AGENT_IDS);
+// Settings saved before the ChatGPT cache source existed stored exactly this set.
+// Treat it as "everything enabled" so the new source is picked up without changing
+// a user's deliberate subset.
+const LEGACY_DEFAULT_AGENT_IDS = ['claude', 'codex', 'dsh', 'workbuddy'];
 const LANGUAGE_SET = new Set(LANGUAGE_PREFERENCES);
 const SETTINGS_KEY = 'app';
 
@@ -54,7 +59,11 @@ function normalizeStored(value) {
     settings.showTempSessions = value.showTempSessions;
   }
   if (validAgents(value.enabledAgents)) {
-    settings.enabledAgents = [...value.enabledAgents];
+    const stored = value.enabledAgents;
+    const isLegacyDefault =
+      stored.length === LEGACY_DEFAULT_AGENT_IDS.length &&
+      LEGACY_DEFAULT_AGENT_IDS.every(id => stored.includes(id));
+    settings.enabledAgents = isLegacyDefault ? [...AGENT_IDS] : [...stored];
   }
   if (LANGUAGE_SET.has(value.language)) {
     settings.language = value.language;
