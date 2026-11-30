@@ -138,7 +138,7 @@ node bin/session-hub.js doctor    # 检查 Node、本地副本、日志、来源
 - 界面与错误提示支持**中文和英文**。默认跟随系统语言，可在「设置 → 界面语言」中改为跟随系统、中文或 English
 - 全文搜索（SQLite FTS5 trigram；少于 3 个字符时自动回退到 `LIKE`）
 - 会话详情：消息顺序、thinking、工具调用与工具结果（折叠展示）；消息、思考与工具内容按 Markdown 渲染，JSON 内容自动缩进格式化
-- 已知 UI 组件块（`<box>`、`<row>`、`<grid>`、`<title>`、`<text>`、`<caption>`、`<icon>`、`<spacer>`、`<divider>` 与安全的 SVG 图形）会渲染成卡片。属性走白名单校验，支持间距/圆角/主题色等布局令牌、行内 Markdown、`{#each}` 循环和 `{#if}`/`{:else}` 分支，无法识别的块仍按源码展示
+- 已知 UI 组件块（`<box>`、`<row>`、`<grid>`、`<title>`、`<text>`、`<caption>`、`<icon>`、`<spacer>`、`<divider>`、`<button>`、`<input>`、`<select>`、`<slider>`、`<checkbox>`、`<radio-group>`、`<segmented-control>`、`<list>`、`<badge>` 等静态控件与安全的 SVG 图形）会渲染成卡片。属性走白名单校验，支持间距/圆角/主题色等布局令牌、尺寸设置、行内 Markdown、`{#each}` 循环、`{#if}`/`{:else if}`/`{:else}` 分支和 `{@body}` 声明，无法识别的块仍按源码展示
 - 会话中的 Markdown 图片会直接显示；相对路径（如 `![截图](shots/a.png)`）按会话的 cwd 解析并以只读方式提供，文件已删除时显示占位样式
 - **不会**自动加载远程图片（如 shields.io 徽章），而是渲染成可点击的小徽章，点开在新标签页查看原图，不会把访问暴露给第三方
 - 会话里提到的本地文件（如 `[cordis.patch.yml:58-62](/Users/me/app/cordis.patch.yml#L58-L62)`）可点击，在只读文件查看器中带行号展示；`#L58-L62` 片段会高亮并滚动到对应行范围。相对路径按会话的 cwd 解析
