@@ -104,6 +104,18 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
+const AGENT_LABELS = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  dsh: 'DeepSeek Harness',
+  workbuddy: 'WorkBuddy',
+  chatgpt: 'ChatGPT Desktop'
+};
+
+function agentLabel(agent) {
+  return AGENT_LABELS[agent] ?? agent;
+}
+
 function agentIcon(agent, alt = '') {
   return el('img', {
     class: 'agent-icon',
@@ -307,7 +319,7 @@ function renderChips() {
       }
     }, [
       entry.agent === 'all' ? null : agentIcon(entry.agent),
-      `${entry.agent === 'all' ? tr('common.all') : entry.agent} ${entry.count}`
+      `${entry.agent === 'all' ? tr('common.all') : agentLabel(entry.agent)} ${entry.count}`
     ]));
   }
 }
@@ -636,6 +648,18 @@ function renderMessage(message) {
   ]);
 }
 
+function cacheNotice(session) {
+  if (session.agent !== 'chatgpt') return null;
+  let partial = false;
+  try {
+    partial = JSON.parse(session.extraJson ?? 'null')?.chatgptCache?.partial === true;
+  } catch {}
+  return el('p', {
+    class: 'detail-notice',
+    text: tr(partial ? 'detail.cacheNoticePartial' : 'detail.cacheNotice')
+  });
+}
+
 function renderDetail(detail) {
   const session = detail.session;
   detailEl.replaceChildren(
@@ -644,7 +668,7 @@ function renderDetail(detail) {
       el('div', { class: 'detail-meta' }, [
         el('span', { class: 'agent-label' }, [
           agentIcon(session.agent),
-          el('span', { text: session.agent })
+          el('span', { text: agentLabel(session.agent) })
         ]),
         session.id
           ? el('span', {
@@ -658,7 +682,12 @@ function renderDetail(detail) {
         el('span', { text: tr('detail.messageCount', { count: session.messageCount }) }),
         session.archived ? el('span', { class: 'badge', text: tr('detail.archived') }) : null
       ]),
-      el('div', { class: 'detail-cwd', text: session.cwd || tr('detail.noCwd') })
+      session.cwd
+        ? el('div', { class: 'detail-cwd', text: session.cwd })
+        : session.agent === 'chatgpt'
+          ? null
+          : el('div', { class: 'detail-cwd', text: tr('detail.noCwd') }),
+      cacheNotice(session)
     ]),
     el('div', { class: 'messages' }, detail.messages.map(renderMessage))
   );
@@ -704,10 +733,7 @@ async function refreshDetail() {
 }
 
 const ROOT_LABELS = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  dsh: 'DeepSeek Harness',
-  workbuddy: 'WorkBuddy',
+  ...AGENT_LABELS,
   larkChannel: 'Lark Channel'
 };
 
@@ -891,7 +917,7 @@ function statusAgentCard(stat) {
     el('header', { class: 'status-card-head' }, [
       el('span', { class: 'agent-label' }, [
         agentIcon(stat.agent),
-        el('span', { text: stat.agent })
+        el('span', { text: agentLabel(stat.agent) })
       ]),
       el('span', {
         class: 'status-card-sync',

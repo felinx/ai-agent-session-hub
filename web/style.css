@@ -539,6 +539,13 @@ body {
   overflow-wrap: anywhere;
 }
 
+.detail-notice {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .messages {
   display: flex;
   flex-direction: column;
