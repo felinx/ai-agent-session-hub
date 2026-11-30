@@ -359,6 +359,67 @@ test('renderMarkdown does not evaluate card expressions that reference unknown v
   assert.equal(html.includes('alert(1)'), true);
 });
 
+test('renderMarkdown renders else-if chains in cards', () => {
+  const html = renderMarkdown([
+    '<box>',
+    '{#if 2>3}<text>first</text>{:else if 2>1}<text>second</text>{:else}<text>third</text>{/if}',
+    '</box>'
+  ].join('\n'));
+
+  assert.match(html, /<div class="rich-card-text"[^>]*>second<\/div>/);
+  assert.equal(html.includes('first</div>'), false);
+  assert.equal(html.includes('third</div>'), false);
+  assert.equal(html.includes('{:else'), false);
+});
+
+test('renderMarkdown renders body declarations as card context', () => {
+  const input = [
+    '{@body',
+    'const [items, setItems] = useState(["Alpha","Beta"]);',
+    'const active = items.find(x => x === "Beta") || items[0];',
+    'const [count] = React.useState(items.length);',
+    '}',
+    '<box>',
+    '<title>{active}</title>',
+    '<text>{count}</text>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card-title"[^>]*>Beta<\/div>/);
+  assert.match(html, /<div class="rich-card-text"[^>]*>2<\/div>/);
+  assert.equal(html.includes('@body'), false);
+  assert.equal(html.includes('useState'), false);
+});
+
+test('renderMarkdown evaluates safe card helper expressions', () => {
+  const input = [
+    '{@body',
+    'const agents = [{id:"a",name:"Alpha",ok:true},{id:"b",name:"Beta",ok:false}];',
+    'const picked = agents.find(a => a.id === "b")?.name || "none";',
+    'const names = agents.filter(a => a.ok).map(a => a.name.toUpperCase()).join(",");',
+    'const count = Math.max(2, Math.floor(agents.length * 1.5));',
+    'const slots = Array.from({length:3}, (_, i) => i + 1);',
+    'const total = slots.reduce((sum, n) => sum + n, 0);',
+    '}',
+    '<box>',
+    '<text>{picked}</text>',
+    '<text>{names}</text>',
+    '<text>{count}</text>',
+    '<text>{total}</text>',
+    '<text>{slots.includes(2) && agents.some(a => a.ok) ? "yes" : "no"}</text>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card-text"[^>]*>Beta<\/div>/);
+  assert.match(html, /<div class="rich-card-text"[^>]*>ALPHA<\/div>/);
+  assert.match(html, /<div class="rich-card-text"[^>]*>3<\/div>/);
+  assert.match(html, /<div class="rich-card-text"[^>]*>6<\/div>/);
+  assert.match(html, /<div class="rich-card-text"[^>]*>yes<\/div>/);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
 test('renderMarkdown keeps pipes inside table code spans', () => {
   const html = renderMarkdown('| a | b |\n|---|---|\n| `x | y` | z |');
   assert.match(html, /<td><code>x \| y<\/code><\/td>/);

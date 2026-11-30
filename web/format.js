@@ -332,8 +332,12 @@ function parseComponentNodes(source) {
 
   function pushChild(node) {
     const parent = current();
-    if (parent.type === 'if' && parent.inElse) parent.elseChildren.push(node);
-    else parent.children.push(node);
+    if (parent.type === 'if') {
+      if (parent.mode === 'else') parent.elseChildren.push(node);
+      else parent.branches[parent.branches.length - 1].children.push(node);
+      return;
+    }
+    parent.children.push(node);
   }
 
   while (index < source.length) {
@@ -351,10 +355,22 @@ function parseComponentNodes(source) {
       continue;
     }
 
+    if (source.startsWith('{:else if', index)) {
+      const node = current();
+      if (node.type !== 'if' || node.mode === 'else') throw new Error('unexpected else-if');
+      const end = findBraceEnd(source, index);
+      if (end < 0) throw new Error('unterminated else-if');
+      const expr = source.slice(index + '{:else if'.length, end).trim();
+      if (!expr) throw new Error('invalid else-if');
+      node.branches.push({ expr, children: [] });
+      index = end + 1;
+      continue;
+    }
+
     if (source.startsWith('{:else}', index)) {
       const node = current();
-      if (node.type !== 'if' || node.inElse) throw new Error('unexpected else');
-      node.inElse = true;
+      if (node.type !== 'if' || node.mode === 'else') throw new Error('unexpected else');
+      node.mode = 'else';
       index += '{:else}'.length;
       continue;
     }
@@ -385,7 +401,12 @@ function parseComponentNodes(source) {
       if (end < 0) throw new Error('unterminated if');
       const expr = source.slice(index + '{#if'.length, end).trim();
       if (!expr) throw new Error('invalid if');
-      const node = { type: 'if', expr, children: [], elseChildren: [], inElse: false };
+      const node = {
+        type: 'if',
+        branches: [{ expr, children: [] }],
+        elseChildren: [],
+        mode: 'if'
+      };
       pushChild(node);
       stack.push(node);
       index = end + 1;
@@ -453,9 +474,29 @@ function componentBlockEnd(lines, start, tag, selfClosing) {
   return rawBlockEnd(lines, start, tag, selfClosing);
 }
 
+const MATH_MARKER = Object.freeze({ builtin: 'Math' });
+const ARRAY_MARKER = Object.freeze({ builtin: 'Array' });
+const MATH_CONSTANTS = Object.freeze({ PI: Math.PI, E: Math.E });
+const MATH_FUNCTIONS = Object.freeze({
+  abs: Math.abs,
+  ceil: Math.ceil,
+  floor: Math.floor,
+  round: Math.round,
+  max: Math.max,
+  min: Math.min,
+  pow: Math.pow,
+  sqrt: Math.sqrt,
+  sin: Math.sin,
+  cos: Math.cos,
+  tan: Math.tan,
+  log: Math.log,
+  exp: Math.exp
+});
+
 function evaluateExpression(source, context) {
   const text = String(source);
   if (text.length > EXPRESSION_MAX_LENGTH) throw new Error('expression too long');
+  const scope = context ?? {};
   let index = 0;
 
   function skip() {
@@ -498,7 +539,9 @@ function evaluateExpression(source, context) {
         if (text[index] !== '}') throw new Error('expected }');
         index++;
         if (inner === undefined || inner === null) continue;
-        if (typeof inner === 'object') throw new Error('unrenderable template value');
+        if (typeof inner === 'object' || typeof inner === 'function') {
+          throw new Error('unrenderable template value');
+        }
         value += String(inner);
         continue;
       }
@@ -567,11 +610,334 @@ function evaluateExpression(source, context) {
     }
   }
 
+  function matchingParen(start) {
+    let depth = 0;
+    let quote = null;
+    for (let i = start; i < text.length; i++) {
+      const char = text[i];
+      if (quote) {
+        if (char === '\\') i++;
+        else if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'" || char === '`') {
+        quote = char;
+        continue;
+      }
+      if (char === '(') depth++;
+      else if (char === ')') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function isArrowParen() {
+    if (text[index] !== '(') return false;
+    const close = matchingParen(index);
+    if (close < 0) return false;
+    return /^\s*=>/.test(text.slice(close + 1));
+  }
+
+  function parseParams() {
+    index++;
+    const params = [];
+    skip();
+    if (text[index] === ')') {
+      index++;
+      return params;
+    }
+    while (true) {
+      skip();
+      const identifier = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
+      if (!identifier) throw new Error('invalid parameter');
+      if (FORBIDDEN_IDENTIFIERS.has(identifier[0])) throw new Error('forbidden parameter');
+      params.push(identifier[0]);
+      index += identifier[0].length;
+      skip();
+      if (text[index] === ',') {
+        index++;
+        continue;
+      }
+      if (text[index] === ')') {
+        index++;
+        return params;
+      }
+      throw new Error('expected , or )');
+    }
+  }
+
+  function scanExpressionEnd(start) {
+    let depth = 0;
+    let quote = null;
+    for (let i = start; i < text.length; i++) {
+      const char = text[i];
+      if (quote) {
+        if (char === '\\') i++;
+        else if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'" || char === '`') {
+        quote = char;
+        continue;
+      }
+      if (char === '(' || char === '[' || char === '{') {
+        depth++;
+        continue;
+      }
+      if (char === ')' || char === ']' || char === '}') {
+        if (depth === 0) return i;
+        depth--;
+        continue;
+      }
+      if (depth === 0 && char === ',') return i;
+    }
+    return text.length;
+  }
+
+  function createArrow(params, bodySource, closure) {
+    return {
+      __arrow: true,
+      call(args) {
+        const inner = { ...closure };
+        params.forEach((param, position) => {
+          inner[param] = args[position];
+        });
+        return evaluateExpression(bodySource, inner);
+      }
+    };
+  }
+
+  function parseArrowBody(params) {
+    skip();
+    if (!text.startsWith('=>', index)) throw new Error('expected =>');
+    index += 2;
+    skip();
+    const bodyStart = index;
+    const bodyEnd = scanExpressionEnd(bodyStart);
+    index = bodyEnd;
+    return createArrow(params, text.slice(bodyStart, bodyEnd).trim(), scope);
+  }
+
+  function parseArguments() {
+    index++;
+    const args = [];
+    skip();
+    if (text[index] === ')') {
+      index++;
+      return args;
+    }
+    while (true) {
+      args.push(parseConditional());
+      skip();
+      if (text[index] === ',') {
+        index++;
+        continue;
+      }
+      if (text[index] === ')') {
+        index++;
+        return args;
+      }
+      throw new Error('expected , or )');
+    }
+  }
+
+  function getProperty(value, name) {
+    if (value === MATH_MARKER) {
+      return Object.hasOwn(MATH_CONSTANTS, name) ? MATH_CONSTANTS[name] : { __method: name };
+    }
+    if (value === ARRAY_MARKER) return { __method: name };
+    return value[name];
+  }
+
+  function arrayFrom(args) {
+    const source = args[0];
+    const mapper = args[1];
+    let values;
+    if (Array.isArray(source)) {
+      values = source.slice();
+    } else if (typeof source === 'string') {
+      values = source.split('');
+    } else if (source && typeof source === 'object') {
+      const length = Number(source.length);
+      if (!Number.isInteger(length) || length < 0 || length > MAX_EACH_ITEMS) return [];
+      values = Array.from({ length }, (_, i) => i);
+    } else {
+      return [];
+    }
+    if (mapper && mapper.__arrow) {
+      return values.map((item, position) => mapper.call([item, position]));
+    }
+    return values;
+  }
+
+  function callArrayMethod(owner, prop, args) {
+    const callback = args[0];
+    const isCallback = !!callback && callback.__arrow === true;
+    const invoke = (item, position) => callback.call([item, position]);
+
+    if (prop === 'reduce') {
+      if (!isCallback) return undefined;
+      let accumulator;
+      let start;
+      if (args.length > 1) {
+        accumulator = args[1];
+        start = 0;
+      } else {
+        if (owner.length === 0) return undefined;
+        accumulator = owner[0];
+        start = 1;
+      }
+      for (let i = start; i < owner.length; i++) {
+        accumulator = callback.call([accumulator, owner[i], i]);
+      }
+      return accumulator;
+    }
+
+    switch (prop) {
+      case 'map':
+        return isCallback ? owner.map((item, position) => invoke(item, position)) : [];
+      case 'filter':
+        return isCallback ? owner.filter((item, position) => Boolean(invoke(item, position))) : [];
+      case 'find':
+        return isCallback ? owner.find((item, position) => Boolean(invoke(item, position))) : undefined;
+      case 'findIndex':
+        return isCallback ? owner.findIndex((item, position) => Boolean(invoke(item, position))) : -1;
+      case 'some':
+        return isCallback ? owner.some((item, position) => Boolean(invoke(item, position))) : false;
+      case 'every':
+        return isCallback ? owner.every((item, position) => Boolean(invoke(item, position))) : true;
+      case 'includes':
+        return owner.includes(args[0]);
+      case 'indexOf':
+        return owner.indexOf(args[0]);
+      case 'join':
+        return owner.join(args[0] === undefined ? ',' : String(args[0]));
+      case 'slice':
+        return owner.slice(...args.map(value => Number(value) | 0));
+      case 'concat':
+        return owner.concat(...args);
+      default:
+        return undefined;
+    }
+  }
+
+  function callStringMethod(owner, prop, args) {
+    const textArg = position => (args[position] === undefined ? '' : String(args[position]));
+    switch (prop) {
+      case 'toLowerCase':
+        return owner.toLowerCase();
+      case 'toUpperCase':
+        return owner.toUpperCase();
+      case 'trim':
+        return owner.trim();
+      case 'includes':
+        return owner.includes(textArg(0));
+      case 'startsWith':
+        return owner.startsWith(textArg(0));
+      case 'endsWith':
+        return owner.endsWith(textArg(0));
+      case 'split':
+        return owner.split(textArg(0));
+      case 'slice':
+        return owner.slice(...args.map(value => Number(value) | 0));
+      case 'replace':
+        return owner.replace(textArg(0), textArg(1));
+      case 'repeat': {
+        const count = Math.max(0, Math.min(1000, Number(args[0]) | 0));
+        return owner.repeat(count);
+      }
+      case 'padStart':
+        return owner.padStart(Math.max(0, Number(args[0]) | 0), textArg(1));
+      case 'padEnd':
+        return owner.padEnd(Math.max(0, Number(args[0]) | 0), textArg(1));
+      default:
+        return undefined;
+    }
+  }
+
+  function callProperty(owner, prop, args) {
+    if (owner === MATH_MARKER) {
+      const fn = MATH_FUNCTIONS[prop];
+      if (!fn) return undefined;
+      return fn(...args.map(value => asNumber(value) ?? 0));
+    }
+    if (owner === ARRAY_MARKER) {
+      return prop === 'from' ? arrayFrom(args) : undefined;
+    }
+    if (Array.isArray(owner)) return callArrayMethod(owner, prop, args);
+    if (typeof owner === 'string') return callStringMethod(owner, prop, args);
+    if (typeof owner === 'number' && prop === 'toFixed') {
+      return owner.toFixed(Math.max(0, Math.min(20, Number(args[0]) | 0)));
+    }
+    return undefined;
+  }
+
+  function readProperty() {
+    const property = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
+    if (!property || FORBIDDEN_IDENTIFIERS.has(property[0])) {
+      throw new Error('invalid property');
+    }
+    index += property[0].length;
+    return property[0];
+  }
+
+  function parsePostfix(value) {
+    let owner = null;
+    let prop = null;
+    while (true) {
+      skip();
+      if (text[index] === '?' && text[index + 1] === '.') {
+        index += 2;
+        const name = readProperty();
+        owner = value;
+        prop = name;
+        value = value == null ? undefined : getProperty(value, name);
+        continue;
+      }
+      if (text[index] === '.') {
+        index++;
+        const name = readProperty();
+        owner = value;
+        prop = name;
+        value = value == null ? undefined : getProperty(value, name);
+        continue;
+      }
+      if (text[index] === '[') {
+        index++;
+        const key = parseConditional();
+        skip();
+        if (text[index] !== ']') throw new Error('expected ]');
+        index++;
+        if (typeof key === 'string' && FORBIDDEN_IDENTIFIERS.has(key)) {
+          throw new Error('invalid property');
+        }
+        value = value == null ? undefined : value[key];
+        owner = null;
+        prop = null;
+        continue;
+      }
+      if (text[index] === '(') {
+        const args = parseArguments();
+        if (value && value.__arrow === true) value = value.call(args);
+        else if (owner !== null && prop !== null) value = callProperty(owner, prop, args);
+        else throw new Error('unsupported call');
+        owner = null;
+        prop = null;
+        continue;
+      }
+      break;
+    }
+    return value;
+  }
+
   function parsePrimary() {
     skip();
     const char = text[index];
 
     if (char === '(') {
+      if (isArrowParen()) return parseArrowBody(parseParams());
       index++;
       const value = parseConditional();
       skip();
@@ -612,36 +978,19 @@ function evaluateExpression(source, context) {
         return undefined;
       }
       if (FORBIDDEN_IDENTIFIERS.has(name)) throw new Error('forbidden identifier');
-      if (!Object.hasOwn(context, name)) throw new Error('unknown identifier');
-      index += name.length;
-      let value = context[name];
-      while (true) {
-        skip();
-        if (text[index] === '.') {
-          index++;
-          const property = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
-          if (!property || FORBIDDEN_IDENTIFIERS.has(property[0])) {
-            throw new Error('invalid property');
-          }
-          index += property[0].length;
-          value = value?.[property[0]];
-          continue;
-        }
-        if (text[index] === '[') {
-          index++;
-          const key = parseConditional();
-          skip();
-          if (text[index] !== ']') throw new Error('expected ]');
-          index++;
-          if (typeof key === 'string' && FORBIDDEN_IDENTIFIERS.has(key)) {
-            throw new Error('invalid property');
-          }
-          value = value?.[key];
-          continue;
-        }
-        break;
+      if (name === 'Math') {
+        index += name.length;
+        return MATH_MARKER;
       }
-      return value;
+      if (name === 'Array') {
+        index += name.length;
+        return ARRAY_MARKER;
+      }
+      index += name.length;
+      skip();
+      if (text.startsWith('=>', index)) return parseArrowBody([name]);
+      if (!Object.hasOwn(scope, name)) throw new Error('unknown identifier');
+      return scope[name];
     }
 
     throw new Error('unexpected token');
@@ -659,7 +1008,7 @@ function evaluateExpression(source, context) {
       index++;
       return !parseUnary();
     }
-    return parsePrimary();
+    return parsePostfix(parsePrimary());
   }
 
   function parseMultiplicative() {
@@ -723,10 +1072,43 @@ function evaluateExpression(source, context) {
     return value;
   }
 
+  function parseLogicalAnd() {
+    let value = parseEquality();
+    while (true) {
+      skip();
+      if (!text.startsWith('&&', index)) break;
+      index += 2;
+      const right = parseEquality();
+      value = value && right;
+    }
+    return value;
+  }
+
+  function parseLogicalOr() {
+    let value = parseLogicalAnd();
+    while (true) {
+      skip();
+      if (text.startsWith('||', index)) {
+        index += 2;
+        const right = parseLogicalAnd();
+        value = value || right;
+        continue;
+      }
+      if (text.startsWith('??', index)) {
+        index += 2;
+        const right = parseLogicalAnd();
+        value = value ?? right;
+        continue;
+      }
+      break;
+    }
+    return value;
+  }
+
   function parseConditional() {
-    const value = parseEquality();
+    const value = parseLogicalOr();
     skip();
-    if (text[index] !== '?') return value;
+    if (text[index] !== '?' || text[index + 1] === '.' || text[index + 1] === '?') return value;
     index++;
     const truthy = parseConditional();
     skip();
@@ -892,7 +1274,8 @@ function styleString(styles) {
 
 function expressionText(node, context) {
   const value = evaluateExpression(node.expr, context);
-  if (value === undefined || value === null || typeof value === 'object') {
+  if (value === undefined || value === null ||
+      typeof value === 'object' || typeof value === 'function') {
     throw new Error('unrenderable expression');
   }
   return String(value);
@@ -930,8 +1313,12 @@ function renderEach(node, context, renderChildren) {
 }
 
 function renderIf(node, context, renderChildren) {
-  const value = evaluateExpression(node.expr, context);
-  return renderChildren(value ? node.children : node.elseChildren, context);
+  for (const branch of node.branches) {
+    if (evaluateExpression(branch.expr, context)) {
+      return renderChildren(branch.children, context);
+    }
+  }
+  return renderChildren(node.elseChildren, context);
 }
 
 function renderCardChildren(children, context) {
@@ -1259,7 +1646,7 @@ function renderCardElement(node, context, root = false) {
   throw new Error(`unsupported component: ${node.name}`);
 }
 
-function renderComponentBlock(source) {
+function renderComponentBlock(source, context = {}) {
   let nodes;
   try {
     nodes = parseComponentNodes(source);
@@ -1275,11 +1662,84 @@ function renderComponentBlock(source) {
       if (node.type !== 'tag' || !COMPONENT_ROOT_TAGS.has(node.name)) {
         throw new Error('unsupported root');
       }
-      return renderCardElement(node, {}, true);
+      return renderCardElement(node, context, true);
     }).join('\n');
   } catch {
     return null;
   }
+}
+
+function findBodyStart(source, from) {
+  const match = /(^|\n)([ \t]*)\{@body\b/.exec(source.slice(from));
+  if (!match) return null;
+  return from + match.index + match[1].length + match[2].length;
+}
+
+function applyBodyDeclaration(statement, context) {
+  const declaration = statement.match(/^(?:const|let|var)\s+([\s\S]+?)\s*=\s*([\s\S]+)$/);
+  if (!declaration) return;
+  const target = declaration[1].trim();
+  const valueSource = declaration[2].trim().replace(/;+\s*$/, '');
+  if (!valueSource) return;
+
+  let name;
+  if (target.startsWith('[')) {
+    const close = target.indexOf(']');
+    if (close < 0) return;
+    name = target.slice(1, close).split(',')[0].trim();
+  } else {
+    name = target;
+  }
+  if (!/^[A-Za-z_$][\w$]*$/.test(name) || FORBIDDEN_IDENTIFIERS.has(name)) return;
+
+  const state = valueSource.match(/^(?:[A-Za-z_$][\w$]*\.)*useState\s*\(([\s\S]*)\)$/);
+  if (state) {
+    const initial = state[1].trim();
+    if (!initial) {
+      context[name] = undefined;
+      return;
+    }
+    try {
+      context[name] = evaluateExpression(initial, context);
+    } catch {
+      // Initializers that rely on unsupported syntax stay undefined.
+    }
+    return;
+  }
+
+  try {
+    context[name] = evaluateExpression(valueSource, context);
+  } catch {
+    // Declarations such as handlers are not needed for static rendering.
+  }
+}
+
+function applyBodyDeclarations(body, context) {
+  for (const line of body.split('\n')) {
+    const statement = line.trim();
+    if (statement) applyBodyDeclaration(statement, context);
+  }
+}
+
+function extractBodyDeclarations(source) {
+  const context = {};
+  const chunks = [];
+  let cursor = 0;
+
+  while (cursor < source.length) {
+    const start = findBodyStart(source, cursor);
+    if (start === null) break;
+    const end = findBraceEnd(source, start);
+    if (end < 0) break;
+    const body = source.slice(start + '{@body'.length, end);
+    applyBodyDeclarations(body, context);
+    chunks.push(source.slice(cursor, start));
+    chunks.push('\n'.repeat((body.match(/\n/g) ?? []).length));
+    cursor = end + 1;
+  }
+
+  chunks.push(source.slice(cursor));
+  return { text: chunks.join(''), context };
 }
 
 function isBlockStart(line) {
@@ -1294,7 +1754,8 @@ function isBlockStart(line) {
 export function renderMarkdown(input) {
   if (typeof input !== 'string' || !input.trim()) return '';
 
-  const lines = input.replace(/\r\n?/g, '\n').split('\n');
+  const prepared = extractBodyDeclarations(input.replace(/\r\n?/g, '\n'));
+  const lines = prepared.text.split('\n');
   const html = [];
   let i = 0;
 
@@ -1396,7 +1857,7 @@ export function renderMarkdown(input) {
         ? componentBlockEnd(lines, i, raw.tag, raw.selfClosing)
         : rawBlockEnd(lines, i, raw.tag, raw.selfClosing);
       const source = lines.slice(i, end + 1).join('\n');
-      const card = isComponent ? renderComponentBlock(source) : null;
+      const card = isComponent ? renderComponentBlock(source, prepared.context) : null;
       html.push(card ?? `<pre class="raw-markup"><code>${escapeHtml(source)}</code></pre>`);
       i = end + 1;
       continue;
