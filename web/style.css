@@ -874,6 +874,33 @@ details[open] > summary.detail-toggle .chevron {
   width: 100%;
 }
 
+.markdown .rich-box,
+.markdown .rich-card-grid {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.markdown .rich-card-grid {
+  width: 100%;
+}
+
+.markdown .rich-card-divider {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 2px 0;
+}
+
+.markdown .rich-card-caption {
+  max-width: 100%;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.markdown .rich-card-icon {
+  display: block;
+  flex: 0 0 auto;
+}
+
 .markdown a {
   color: var(--accent);
 }
