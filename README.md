@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 
 Agent Session Hub reads those session files directly, parses them into one structure, and serves a single local, **read-only** page for browsing, searching, and filtering all of them. It needs **no bridge, plugin, or configuration inside the agents** — if the agent wrote its session files, Session Hub can show them.
 
-Today it understands Claude Code, Codex, DeepSeek Harness (dsh), and WorkBuddy. The source list is deliberately open: adding another agent is one parser module, and the dashboard, database, search, and API stay the same.
+Today it understands Claude Code, Codex, DeepSeek Harness (dsh), WorkBuddy, and the ChatGPT desktop cache. The source list is deliberately open: adding another agent is one parser module, and the dashboard, database, search, and API stay the same.
 
 <p align="center">
   <img src="web/assets/agent-session-hub-screenshot.jpg" alt="Agent Session Hub dashboard" width="720">
@@ -24,7 +24,7 @@ Coding agents are terminal-first: sessions live as JSONL files in hidden directo
 
 ### 2. One place for all of your agents
 
-The more agents you run, the more your work spreads across Claude Code, Codex, dsh, WorkBuddy, and whatever comes next. A task started in one agent two days ago is easy to lose. Session Hub aggregates every source into one list grouped by project and sorted by recency, so you can answer "which agent was I using for this?" with one search instead of opening each agent's directory. Agent, project, time, and content are all filterable, and the local SQLite copy makes cross-agent search fast.
+The more agents you run, the more your work spreads across Claude Code, Codex, dsh, WorkBuddy, ChatGPT, and whatever comes next. A task started in one agent two days ago is easy to lose. Session Hub aggregates every source into one list grouped by project and sorted by recency, so you can answer "which agent was I using for this?" with one search instead of opening each agent's directory. Agent, project, time, and content are all filterable, and the local SQLite copy makes cross-agent search fast.
 
 ### 3. A shared foundation for working across agents
 
@@ -40,8 +40,11 @@ Each source is read where its agent writes it; nothing else is required.
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, `~/.codex/archived_sessions/*.jsonl` | Subagents and forks (`parent_thread_id` / `forked_from_id` / `agent_path`) and `thread_source: onboarding_checklist` sessions are excluded; title comes from `thread_name` in `session_index.jsonl` |
 | DeepSeek Harness (dsh) | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd-compressed v4 event stream |
 | WorkBuddy | `~/.workbuddy/projects/<project>/<uuid>.jsonl` | Streamed line by line; reasoning, tool calls, and results are grouped by `providerData.messageId`; `<system-reminder>` / `<user_query>` wrappers are removed; title comes from `ai-title`, falling back to the first user message; cwd comes from record fields rather than the directory name; system-generated directories such as `2026-10-02-11-25-23` are grouped under the virtual `workbuddy-default` project, while session details still show the original path |
+| ChatGPT Desktop | `~/Library/Caches/Codex/Default/Cache/Cache_Data` (macOS) | Reads recent cloud conversations out of the desktop app's Chromium HTTP cache. Detail and older-page responses are merged and deduplicated; the title and message times come from the API payload. Imported once, then kept in the local copy even after the cache evicts the entry; the detail view marks content as cached and possibly incomplete |
 
 > WorkBuddy's session format is not publicly documented, so fields may change after an upgrade. The parser skips malformed lines and unknown records. A single very large WorkBuddy session will be noticeably slower on first sync and first open.
+
+> The ChatGPT source is **best-effort and partial**: it only sees conversations the desktop app recently opened, the cache holds a bounded number of turns, and Chromium may evict entries at any time. It is read-only and makes no API calls. Once imported, a session stays in the local copy; after eviction its content is frozen rather than deleted.
 
 ## Optional: Lark/Feishu bridges (extra)
 
@@ -57,6 +60,7 @@ When `~/.lark-channel` exists, sessions are matched to their Lark chat id and sh
 | Claude / Codex | `~/.lark-channel/profiles/{claude,codex}/sessions.json.catalog.json` — `scopeId` is the chat id |
 | dsh | Derived from the `lark-oc_*` session directory names |
 | WorkBuddy | A local app; never linked to a Lark chat |
+| ChatGPT Desktop | A local app; never linked to a Lark chat |
 
 Without a bridge nothing breaks — sessions simply show as local sessions. The bridge files are read, never written.
 
@@ -66,7 +70,7 @@ This tool **never modifies, moves, or deletes files in any source directory**, a
 
 It only does four things:
 
-1. Reads session files under `~/.claude`, `~/.codex`, `~/.dsh`, `~/.workbuddy`, and (when present) `~/.lark-channel`;
+1. Reads session files under `~/.claude`, `~/.codex`, `~/.dsh`, `~/.workbuddy`, the ChatGPT desktop cache, and (when present) `~/.lark-channel`;
 2. Writes parsed results into its own SQLite database at `~/.session-hub/hub.db` (directory mode 0700, database file mode 0600);
 3. Writes its own log files under `~/.session-hub/logs` (directory mode 0700, files mode 0600);
 4. Serves a local web UI and JSON API on `127.0.0.1`.
@@ -76,7 +80,7 @@ Source files are only `stat`-ed and read. Incremental sync decides whether a fil
 ## Requirements
 
 - Node.js **≥ 22.5** (uses built-in `node:sqlite` and `node:zlib` zstd support; no third-party dependencies)
-- At least one supported agent's data directory on this machine. Missing sources only produce warnings and do not affect the others.
+- At least one supported agent's data directory on this machine. Missing sources only produce warnings and do not affect the others; the ChatGPT cache is optional and may be absent.
 
 ## Usage
 
@@ -118,6 +122,7 @@ Every changed session produces one line in `~/.session-hub/logs/hub-YYYY-MM-DD.l
 | `CODEX_HOME` | `~/.codex` | Codex data root |
 | `DSH_HOME` | `~/.dsh` | dsh data root |
 | `WORKBUDDY_HOME` | `~/.workbuddy` | WorkBuddy data root |
+| `CHATGPT_CACHE_HOME` | `~/Library/Caches/Codex/Default/Cache/Cache_Data` | Optional; ChatGPT desktop HTTP cache (macOS default) |
 | `LARK_CHANNEL_HOME` | `~/.lark-channel` | Optional; only used to map sessions back to Lark chats |
 
 ## Features
@@ -203,6 +208,7 @@ src/
     codex.js         Codex rollout discovery and parsing
     dsh.js           dsh zstd session discovery and parsing
     workbuddy.js     WorkBuddy JSONL session discovery and parsing
+    chatgpt.js       ChatGPT desktop cache discovery and parsing
     larkMap.js       Lark chat mapping (optional)
 web/                 Frontend dashboard
   i18n.js            Shared Chinese/English message catalog

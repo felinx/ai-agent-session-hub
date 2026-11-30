@@ -10,7 +10,7 @@
 
 Agent Session Hub 直接读取这些会话文件，解析成统一结构，再提供一个本地、**只读**的页面集中浏览、搜索和筛选。**不需要 bridge、插件，也不需要改 Agent 里的任何配置**——只要 Agent 把会话写到了本地，Session Hub 就能展示。
 
-目前支持 Claude Code、Codex、DeepSeek Harness（dsh）与 WorkBuddy。来源列表是开放的：新增一个 Agent 只需要一个解析模块，看板、数据库、搜索与 API 都保持不变。
+目前支持 Claude Code、Codex、DeepSeek Harness（dsh）、WorkBuddy 与 ChatGPT 桌面端缓存。来源列表是开放的：新增一个 Agent 只需要一个解析模块，看板、数据库、搜索与 API 都保持不变。
 
 <p align="center">
   <img src="web/assets/agent-session-hub-screenshot.jpg" alt="Agent Session Hub 界面截图" width="720">
@@ -24,7 +24,7 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 
 ### 2. 多个 Agent 的会话放在一起看
 
-同时用的 Agent 越多，工作就越分散在 Claude Code、Codex、dsh、WorkBuddy 以及以后出现的工具里。两天前在某个 Agent 里开的任务，很容易再也找不到。Session Hub 把各个来源聚合进同一个列表：按项目分组、按最近更新排序，「这个活当时是在哪个 Agent 里做的」一次搜索就能回答，而不是逐个翻各个 Agent 的目录。Agent、项目、时间和内容都可筛选，本地 SQLite 副本让跨 Agent 搜索也很快。
+同时用的 Agent 越多，工作就越分散在 Claude Code、Codex、dsh、WorkBuddy、ChatGPT 以及以后出现的工具里。两天前在某个 Agent 里开的任务，很容易再也找不到。Session Hub 把各个来源聚合进同一个列表：按项目分组、按最近更新排序，「这个活当时是在哪个 Agent 里做的」一次搜索就能回答，而不是逐个翻各个 Agent 的目录。Agent、项目、时间和内容都可筛选，本地 SQLite 副本让跨 Agent 搜索也很快。
 
 ### 3. 多 Agent 共享上下文与任务调度的底座
 
@@ -40,8 +40,11 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`、`~/.codex/archived_sessions/*.jsonl` | 排除 `parent_thread_id` / `forked_from_id` / `agent_path` 的子代理与 fork，以及 `thread_source: onboarding_checklist` 的引导辅助会话；标题取 `session_index.jsonl` 的 `thread_name` |
 | DeepSeek Harness（dsh） | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd 压缩的 v4 事件流 |
 | WorkBuddy | `~/.workbuddy/projects/<项目>/<uuid>.jsonl` | 逐行流式解析；按 `providerData.messageId` 聚合 reasoning、工具调用与结果；移除 `<system-reminder>` / `<user_query>` 包装；标题取 `ai-title`，缺失时回退首条用户消息；cwd 取自记录字段，不依赖目录名；形如 `2026-10-02-11-25-23` 的系统生成目录在侧边栏统一归入虚拟项目 `workbuddy-default`，会话详情仍显示原始路径 |
+| ChatGPT Desktop | `~/Library/Caches/Codex/Default/Cache/Cache_Data`（macOS） | 从桌面端的 Chromium HTTP 缓存里恢复最近打开过的云端会话。详情页与更早分页会合并去重；标题与消息时间取自 API 响应。导入一次后即使缓存条目被淘汰，本地副本仍会保留；详情页会标注内容来自缓存且可能不完整 |
 
 > WorkBuddy 的会话格式没有公开文档，升级后字段可能变化。解析器会跳过坏行和未知记录；单个超大 WorkBuddy 会话首次同步、首次打开会明显慢一些。
+
+> ChatGPT 来源是**尽力而为、可能不完整**的：只能看到桌面端最近打开过的会话，缓存里只保留有限轮次，Chromium 也可能随时淘汰条目。它只读、不调用 API。导入后会话会留在本地副本中；缓存被淘汰后内容冻结，而不是被删除。
 
 ## 可选的飞书 bridge 支持（额外）
 
@@ -57,6 +60,7 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 | Claude / Codex | `~/.lark-channel/profiles/{claude,codex}/sessions.json.catalog.json` 中的 `scopeId` |
 | dsh | 从 `lark-oc_*` 会话目录名推导 |
 | WorkBuddy | 本地应用，不关联飞书 chat |
+| ChatGPT Desktop | 本地应用，不关联飞书 chat |
 
 没有 bridge 也完全不影响使用——会话只是显示为本地会话。bridge 的目录只读不写。
 
@@ -66,7 +70,7 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 
 它只做四件事：
 
-1. 读取 `~/.claude`、`~/.codex`、`~/.dsh`、`~/.workbuddy`，以及（存在时）`~/.lark-channel` 下的会话文件；
+1. 读取 `~/.claude`、`~/.codex`、`~/.dsh`、`~/.workbuddy`、ChatGPT 桌面端缓存，以及（存在时）`~/.lark-channel` 下的会话文件；
 2. 把解析结果写进自己独立的 SQLite 数据库 `~/.session-hub/hub.db`（目录 0700，数据库文件 0600）；
 3. 把日志写进自己的 `~/.session-hub/logs`（目录 0700，文件 0600）；
 4. 在 `127.0.0.1` 上提供本地网页与 JSON API。
@@ -118,6 +122,7 @@ node bin/session-hub.js doctor    # 检查 Node、本地副本、日志、来源
 | `CODEX_HOME` | `~/.codex` | Codex 数据根目录 |
 | `DSH_HOME` | `~/.dsh` | dsh 数据根目录 |
 | `WORKBUDDY_HOME` | `~/.workbuddy` | WorkBuddy 数据根目录 |
+| `CHATGPT_CACHE_HOME` | `~/Library/Caches/Codex/Default/Cache/Cache_Data` | 可选；ChatGPT 桌面端 HTTP 缓存（macOS 默认路径） |
 | `LARK_CHANNEL_HOME` | `~/.lark-channel` | 可选；仅用于把会话关联回飞书 chat |
 
 ## 功能
@@ -203,6 +208,7 @@ src/
     codex.js         Codex rollout 发现与解析
     dsh.js           dsh zstd 会话发现与解析
     workbuddy.js     WorkBuddy JSONL 会话发现与解析
+    chatgpt.js       ChatGPT 桌面端缓存发现与解析
     larkMap.js       飞书 chat 映射（可选）
 web/                 前端看板
   i18n.js            中英文共享文案目录
