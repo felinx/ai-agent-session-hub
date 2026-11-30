@@ -307,6 +307,9 @@ test('rejects non-local Host headers and includes security response headers', as
   const ok = await rawGet(hostname, port, '/api/health', { Host: `127.0.0.1:${port}` });
   assert.equal(ok.status, 200);
   assert.match(ok.headers['content-security-policy'], /default-src 'self'/);
+  // Cards in rendered Markdown need validated inline style attributes; style elements
+  // and external stylesheets stay same-origin.
+  assert.match(ok.headers['content-security-policy'], /style-src-attr 'unsafe-inline'/);
   assert.equal(ok.headers['x-content-type-options'], 'nosniff');
 });
 

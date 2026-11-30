@@ -138,6 +138,7 @@ Every changed session produces one line in `~/.session-hub/logs/hub-YYYY-MM-DD.l
 - The interface and all error messages are available in **Chinese and English**. The language follows your system language by default; you can override it in **Settings → Interface language** (System / 中文 / English)
 - Full-text search (SQLite FTS5 trigram; automatically falls back to `LIKE` for queries shorter than 3 characters)
 - Session detail: message order, thinking, tool calls, and tool results (collapsible). Messages, thinking, and tool content are rendered as Markdown, with automatic JSON indentation/formatting
+- Known UI component blocks (`<box>`, `<title>`, `<text>`, `<spacer>`) render as cards. Attributes are whitelisted and validated, simple `{#each}` loops and safe SVG shapes are supported, and anything unrecognized stays as escaped source
 - Markdown images in session content are shown inline. Relative paths (for example `![shot](shots/a.png)`) are resolved against the session's cwd and served read-only; files that no longer exist render as a deleted-image placeholder
 - Remote images (for example shields.io badges) are **not** loaded automatically. They render as a small clickable badge that opens the original in a new tab, so no third-party host sees the visit
 - Local file paths in session content (for example `[cordis.patch.yml:58-62](/Users/me/app/cordis.patch.yml#L58-L62)`) open in a read-only file viewer with line numbers; a `#L58-L62` fragment highlights and scrolls to that range. Relative paths resolve against the session's cwd
@@ -166,7 +167,7 @@ The full design — event model, turn detection signals, delivery semantics, and
 - The service binds only to `127.0.0.1` and has no authentication; it relies on local access control.
 - All responses use `Cache-Control: no-store`; static file paths are protected against traversal.
 - Assets referenced from the HTML pages (CSS, JS, logo, favicons) get a content-hash `?v=` query, so changing a file also busts browser and favicon caches.
-- A strict CSP keeps the page same-origin: no external scripts, styles, fonts, or images are loaded, and remote images in sessions are links instead of requests.
+- A strict CSP keeps the page same-origin: no external scripts, styles, fonts, or images are loaded, and remote images in sessions are links instead of requests. Inline style attributes are allowed only for the validated card renderer; `<style>` elements remain same-origin.
 - Session images are served only from inside the session's own working directory, and only for known image extensions; `..`, absolute paths outside it, symlinks, and other files are rejected.
 - The file viewer reads only local files you click: text is capped at 1 MB, binary content is reported but not displayed, and there is no write or upload path. Because the service is local-only and unauthenticated, any local file readable by your user can be opened through `/api/file` — keep the port on `127.0.0.1`.
 - The local copy database directory uses mode `0700`; the database and its WAL/SHM files use `0600`.
@@ -212,7 +213,7 @@ src/
     larkMap.js       Lark chat mapping (optional)
 web/                 Frontend dashboard
   i18n.js            Shared Chinese/English message catalog
-  format.js          Markdown subset renderer (escapes first, then formats)
+  format.js          Markdown subset renderer (escapes first, then formats, whitelisted UI cards)
   links.js           Local-file link detection and viewer URLs
   images.js          Resolves session image paths to the asset endpoint
   app.js             Session list, detail, settings, status
