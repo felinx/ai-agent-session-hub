@@ -256,6 +256,97 @@ test('renderMarkdown keeps card blocks together across blank lines', () => {
   assert.match(html, /<p>后面的说明<\/p>/);
 });
 
+test('renderMarkdown renders layouts, icons, captions and inline markdown in cards', () => {
+  const input = [
+    '<box border radius="xl" padding={3} gap={2}>',
+    '  <row align="center">',
+    '    <box size="48px" radius="lg" background="surface-secondary" align="center" justify="center"><icon name="laptop" size="2xl" color="#16867e"/></box>',
+    '    <box flex={1} gap={1}>',
+    '      **Hively Local**',
+    '      <caption>单机个人版 · MVP</caption>',
+    '      面向个人用户，安装即用。',
+    '    </box>',
+    '  </row>',
+    '  <divider/>',
+    '  <grid columns={2} gap={2}>',
+    '    {#each [{t:"Local",d:"个人单机"},{t:"Cloud",d:"公网服务"}] as a}',
+    '      <grid-item><box background="surface-secondary" radius="md" padding={2} align="center"><text size="sm">{a.t}</text><caption>{a.d}</caption></box></grid-item>',
+    '    {/each}',
+    '  </grid>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card"/);
+  assert.match(html, /border:1px solid #e2e8f0/);
+  assert.match(html, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(html, /class="rich-card-icon"/);
+  assert.match(html, /<strong>Hively Local<\/strong>/);
+  assert.match(html, /单机个人版 · MVP/);
+  assert.match(html, />Local</);
+  assert.match(html, />Cloud</);
+  assert.match(html, /个人单机/);
+  assert.match(html, /公网服务/);
+  assert.match(html, /class="rich-card-divider"/);
+  assert.equal(html.includes('<grid'), false);
+  assert.equal(html.includes('{#each'), false);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown evaluates card conditionals, object attributes and SVG template paths', () => {
+  const input = [
+    '<box border={{size:1,color:"#5476b9"}} radius="lg" padding={2}>',
+    '<svg viewBox="0 0 340 100" width="100%">',
+    '{#each [{x:10,t:"A"},{x:120,t:"B"}] as a,i}',
+    '<rect x={a.x} y={i*20} width="80" height="16" rx="4" fill={i>=1?"#16867e20":"#8888880d"} stroke={i>=1?"#16867e":"#888888"} strokeOpacity=".45"/>',
+    '<text x={a.x+4} y={i*20+12} fontSize="11" fontWeight="600" fill="currentColor">{a.t}</text>',
+    '{#if i<1}<path d={`M${a.x} 20 v8`} stroke="currentColor" fill="none"/>{/if}',
+    '{/each}',
+    '</svg>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /border:1px solid #5476b9/);
+  assert.match(html, /viewBox="0 0 340 100"/);
+  assert.match(html, /width:100%/);
+  assert.match(html, /fill="#8888880d"/);
+  assert.match(html, /fill="#16867e20"/);
+  assert.match(html, /stroke-opacity="0.45"/);
+  assert.match(html, /font-weight="600"/);
+  assert.match(html, /<path d="M10 20 v8"/);
+  assert.equal((html.match(/<rect/g) ?? []).length, 2);
+  assert.equal(html.includes('{#if'), false);
+  assert.equal(html.includes('${'), false);
+});
+
+test('renderMarkdown renders each over strings and if/else branches', () => {
+  const input = [
+    '<box>',
+    '{#each ["Claude","Codex"] as a,i}',
+    '<box><text>{i+1}. {a}</text></box>',
+    '{/each}',
+    '{#if false}<text>hidden</text>{:else}<caption>shown</caption>{/if}',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, />1\. Claude</);
+  assert.match(html, />2\. Codex</);
+  assert.match(html, />shown</);
+  assert.equal(html.includes('hidden'), false);
+  assert.equal(html.includes('{:else}'), false);
+});
+
+test('renderMarkdown rejects unsafe properties in card expressions', () => {
+  const html = renderMarkdown(
+    '<box>{#each [{t:"A"}] as a}<text>{a.constructor}</text>{/each}</box>'
+  );
+  assert.match(html, /<pre class="raw-markup"><code>/);
+  assert.equal(html.includes('constructor'), true);
+  assert.equal(html.includes('<text'), false);
+});
+
 test('renderMarkdown does not evaluate card expressions that reference unknown values', () => {
   const html = renderMarkdown([
     '<box>',

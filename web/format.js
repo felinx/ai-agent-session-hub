@@ -128,13 +128,12 @@ function rawBlockEnd(lines, start, tag, selfClosing) {
 }
 
 // Known UI component DSL used by some agents: render a small whitelist as a real card.
-// Everything else falls back to the escaped source block. SVG shapes and simple {#each}
-// loops are supported; arbitrary markup, scripts, event handlers and remote URLs are not.
-const COMPONENT_ROOT_TAGS = new Set(['box', 'card', 'row', 'column']);
-const COMPONENT_ATTR_RE = /([A-Za-z_][\w:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^{}]*)\}|([^\s"'=<>`]+)))?/g;
-const COMPONENT_TAG_RE = /^<\s*(\/?)\s*([A-Za-z][\w-]*)/;
+// Everything else falls back to the escaped source block. SVG shapes and simple
+// {#each}/{#if} blocks are supported; arbitrary markup, scripts, event handlers and
+// remote URLs are not.
+const COMPONENT_ROOT_TAGS = new Set(['box', 'card', 'row', 'column', 'grid']);
 const FORBIDDEN_IDENTIFIERS = new Set(['__proto__', 'constructor', 'prototype']);
-const EXPRESSION_MAX_LENGTH = 2000;
+const EXPRESSION_MAX_LENGTH = 4000;
 const MAX_EACH_ITEMS = 500;
 const SPACE_UNIT = 4;
 const SPACE_NAMED = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, '2xl': 48 };
@@ -144,11 +143,55 @@ const RADIUS_MAP = {
 const FONT_SIZE_MAP = {
   xs: '11px', sm: '13px', md: '15px', lg: '18px', xl: '22px', '2xl': '28px', '3xl': '36px', '4xl': '44px'
 };
+const WEIGHT_MAP = { light: 300, normal: 400, medium: 500, semibold: 600, bold: 700 };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
-const CSS_LENGTH_RE = /^-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw)$/;
+const CSS_LENGTH_RE = /^(?:0|-?(?:\d+(?:\.\d*)?|\.\d+)(?:px|em|rem|%|vh|vw))$/;
 const VIEWBOX_RE = /^-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?$/;
 const PATH_DATA_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/;
 const POINTS_RE = /^-?\d+(?:\.\d+)?(?:[,\s]+-?\d+(?:\.\d+)?)+$/;
+const DASH_ARRAY_RE = /^[0-9.,\s]+$/;
+const DOMINANT_BASELINES = new Set([
+  'auto', 'middle', 'central', 'hanging', 'text-top', 'text-bottom',
+  'alphabetic', 'ideographic', 'mathematical'
+]);
+
+const THEME_TOKENS = {
+  light: {
+    background: '#ffffff',
+    surface: '#f8fafc',
+    'surface-secondary': '#eef2f6',
+    primary: '#16867e',
+    secondary: '#64748b',
+    muted: '#64748b',
+    border: '#e2e8f0',
+    text: '#1e293b'
+  },
+  dark: {
+    background: '#020617',
+    surface: '#0f172a',
+    'surface-secondary': '#1e293b',
+    primary: '#34d399',
+    secondary: '#94a3b8',
+    muted: '#94a3b8',
+    border: '#334155',
+    text: '#e2e8f0'
+  }
+};
+
+const ICON_PATHS = {
+  hexagon: '<path d="M12 2.8 20.4 7.6v8.8L12 21.2 3.6 16.4V7.6Z"/>',
+  'arrow-down-up': '<path d="M8 4v16M8 20l-3-3M8 20l3-3M16 20V4M16 4l-3 3M16 4l3 3"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2.5 19.5h19"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  cloud: '<path d="M7 18a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 0 9Z"/>',
+  smartphone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+  dot: '<circle cx="12" cy="12" r="3.5"/>'
+};
+
+function normalizeAttrName(name) {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+}
 
 function findTagEnd(source, start) {
   let quote = null;
@@ -200,27 +243,79 @@ function findBraceEnd(source, start) {
   return -1;
 }
 
+function parseComponentAttributes(body) {
+  const attrs = [];
+  let index = 0;
+
+  function skip() {
+    while (index < body.length && /\s/.test(body[index])) index++;
+  }
+
+  while (index < body.length) {
+    skip();
+    if (index >= body.length) break;
+    const name = /^[A-Za-z_][\w:-]*/.exec(body.slice(index));
+    if (!name) {
+      index++;
+      continue;
+    }
+    const attrName = name[0];
+    index += attrName.length;
+    skip();
+
+    if (body[index] !== '=') {
+      attrs.push({ name: attrName, value: null, expr: false });
+      continue;
+    }
+
+    index++;
+    skip();
+    const char = body[index];
+    if (char === '"' || char === "'") {
+      index++;
+      let value = '';
+      while (index < body.length) {
+        const current = body[index++];
+        if (current === '\\') {
+          value += body[index++] ?? '';
+          continue;
+        }
+        if (current === char) break;
+        value += current;
+      }
+      attrs.push({ name: attrName, value, expr: false });
+      continue;
+    }
+
+    if (char === '{') {
+      const end = findBraceEnd(body, index);
+      if (end < 0) throw new Error('unterminated attribute expression');
+      attrs.push({ name: attrName, value: body.slice(index + 1, end).trim(), expr: true });
+      index = end + 1;
+      continue;
+    }
+
+    const start = index;
+    while (index < body.length && !/\s/.test(body[index])) index++;
+    attrs.push({ name: attrName, value: body.slice(start, index), expr: false });
+  }
+
+  return attrs;
+}
+
 function parseComponentTag(raw) {
-  const match = raw.match(COMPONENT_TAG_RE);
+  const match = raw.match(/^<\s*(\/?)\s*([A-Za-z][\w-]*)/);
   if (!match) throw new Error('invalid tag');
   const closing = match[1] === '/';
   const name = match[2].toLowerCase();
   const selfClosing = /\/\s*>$/.test(raw);
-  const attrs = [];
+  let attrs = [];
 
   if (!closing) {
     const bodyStart = match[0].length;
     const bodyEnd = raw.length - 1 - (selfClosing ? 1 : 0);
     const body = raw.slice(bodyStart, bodyEnd).replace(/\/\s*$/, '');
-    COMPONENT_ATTR_RE.lastIndex = 0;
-    let attr;
-    while ((attr = COMPONENT_ATTR_RE.exec(body))) {
-      if (attr[2] !== undefined) attrs.push({ name: attr[1], value: attr[2], expr: false });
-      else if (attr[3] !== undefined) attrs.push({ name: attr[1], value: attr[3], expr: false });
-      else if (attr[4] !== undefined) attrs.push({ name: attr[1], value: attr[4], expr: true });
-      else if (attr[5] !== undefined) attrs.push({ name: attr[1], value: attr[5], expr: false });
-      else attrs.push({ name: attr[1], value: null, expr: false });
-    }
+    attrs = parseComponentAttributes(body);
   }
 
   return { name, closing, selfClosing, attrs };
@@ -235,11 +330,32 @@ function parseComponentNodes(source) {
     return stack[stack.length - 1];
   }
 
+  function pushChild(node) {
+    const parent = current();
+    if (parent.type === 'if' && parent.inElse) parent.elseChildren.push(node);
+    else parent.children.push(node);
+  }
+
   while (index < source.length) {
     if (source.startsWith('{/each}', index)) {
       if (current().type !== 'each') throw new Error('unexpected each end');
       stack.pop();
       index += '{/each}'.length;
+      continue;
+    }
+
+    if (source.startsWith('{/if}', index)) {
+      if (current().type !== 'if') throw new Error('unexpected if end');
+      stack.pop();
+      index += '{/if}'.length;
+      continue;
+    }
+
+    if (source.startsWith('{:else}', index)) {
+      const node = current();
+      if (node.type !== 'if' || node.inElse) throw new Error('unexpected else');
+      node.inElse = true;
+      index += '{:else}'.length;
       continue;
     }
 
@@ -258,7 +374,19 @@ function parseComponentNodes(source) {
         indexVar: match[3] ?? null,
         children: []
       };
-      current().children.push(node);
+      pushChild(node);
+      stack.push(node);
+      index = end + 1;
+      continue;
+    }
+
+    if (source.startsWith('{#if', index)) {
+      const end = findBraceEnd(source, index);
+      if (end < 0) throw new Error('unterminated if');
+      const expr = source.slice(index + '{#if'.length, end).trim();
+      if (!expr) throw new Error('invalid if');
+      const node = { type: 'if', expr, children: [], elseChildren: [], inElse: false };
+      pushChild(node);
       stack.push(node);
       index = end + 1;
       continue;
@@ -283,7 +411,7 @@ function parseComponentNodes(source) {
         continue;
       }
       const node = { type: 'tag', name: tag.name, attrs: tag.attrs, children: [] };
-      current().children.push(node);
+      pushChild(node);
       if (!tag.selfClosing) stack.push(node);
       continue;
     }
@@ -292,17 +420,17 @@ function parseComponentNodes(source) {
       const end = findBraceEnd(source, index);
       if (end < 0) throw new Error('unterminated expression');
       const expr = source.slice(index + 1, end).trim();
-      if (!expr || expr.startsWith('#') || expr.startsWith('/')) {
+      if (!expr || expr.startsWith('#') || expr.startsWith('/') || expr.startsWith(':')) {
         throw new Error('invalid expression');
       }
-      current().children.push({ type: 'expr', expr });
+      pushChild({ type: 'expr', expr });
       index = end + 1;
       continue;
     }
 
     let end = index;
     while (end < source.length && source[end] !== '<' && source[end] !== '{') end++;
-    current().children.push({ type: 'text', value: source.slice(index, end) });
+    pushChild({ type: 'text', value: source.slice(index, end) });
     index = end;
   }
 
@@ -334,47 +462,128 @@ function evaluateExpression(source, context) {
     while (index < text.length && /\s/.test(text[index])) index++;
   }
 
+  function parseString(quote) {
+    index++;
+    let value = '';
+    while (index < text.length) {
+      const char = text[index++];
+      if (char === '\\') {
+        const escaped = text[index++];
+        const map = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
+        value += map[escaped] ?? escaped ?? '';
+        continue;
+      }
+      if (char === quote) return value;
+      value += char;
+    }
+    throw new Error('unterminated string');
+  }
+
+  function parseTemplate() {
+    index++;
+    let value = '';
+    while (index < text.length) {
+      const char = text[index++];
+      if (char === '\\') {
+        const escaped = text[index++];
+        const map = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
+        value += map[escaped] ?? escaped ?? '';
+        continue;
+      }
+      if (char === '`') return value;
+      if (char === '$' && text[index] === '{') {
+        index++;
+        const inner = parseConditional();
+        skip();
+        if (text[index] !== '}') throw new Error('expected }');
+        index++;
+        if (inner === undefined || inner === null) continue;
+        if (typeof inner === 'object') throw new Error('unrenderable template value');
+        value += String(inner);
+        continue;
+      }
+      value += char;
+    }
+    throw new Error('unterminated template');
+  }
+
+  function parseArray() {
+    index++;
+    const values = [];
+    skip();
+    if (text[index] === ']') {
+      index++;
+      return values;
+    }
+    while (true) {
+      values.push(parseConditional());
+      skip();
+      if (text[index] === ',') {
+        index++;
+        continue;
+      }
+      if (text[index] === ']') {
+        index++;
+        return values;
+      }
+      throw new Error('expected , or ]');
+    }
+  }
+
+  function parseObject() {
+    index++;
+    const object = Object.create(null);
+    skip();
+    if (text[index] === '}') {
+      index++;
+      return object;
+    }
+    while (true) {
+      skip();
+      let key;
+      if (text[index] === '"' || text[index] === "'") {
+        key = parseString(text[index]);
+      } else {
+        const identifier = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
+        if (!identifier) throw new Error('invalid object key');
+        key = identifier[0];
+        index += key.length;
+      }
+      if (FORBIDDEN_IDENTIFIERS.has(key)) throw new Error('forbidden object key');
+      skip();
+      if (text[index] !== ':') throw new Error('expected :');
+      index++;
+      object[key] = parseConditional();
+      skip();
+      if (text[index] === ',') {
+        index++;
+        continue;
+      }
+      if (text[index] === '}') {
+        index++;
+        return object;
+      }
+      throw new Error('expected , or }');
+    }
+  }
+
   function parsePrimary() {
     skip();
     const char = text[index];
 
     if (char === '(') {
       index++;
-      const value = parseAdditive();
+      const value = parseConditional();
       skip();
       if (text[index] !== ')') throw new Error('expected )');
       index++;
       return value;
     }
 
-    if (char === '[') {
-      index++;
-      const values = [];
-      skip();
-      if (text[index] === ']') {
-        index++;
-        return values;
-      }
-      while (true) {
-        values.push(parseAdditive());
-        skip();
-        if (text[index] === ',') {
-          index++;
-          continue;
-        }
-        if (text[index] === ']') {
-          index++;
-          return values;
-        }
-        throw new Error('expected , or ]');
-      }
-    }
-
-    if (char === '-' || char === '+') {
-      index++;
-      const value = parsePrimary();
-      return char === '-' ? -value : value;
-    }
+    if (char === '[') return parseArray();
+    if (char === '{') return parseObject();
+    if (char === '"' || char === "'") return parseString(char);
+    if (char === '`') return parseTemplate();
 
     const rest = text.slice(index);
     const number = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest);
@@ -385,10 +594,27 @@ function evaluateExpression(source, context) {
 
     const identifier = /^[A-Za-z_$][\w$]*/.exec(rest);
     if (identifier) {
-      if (FORBIDDEN_IDENTIFIERS.has(identifier[0])) throw new Error('forbidden identifier');
-      if (!Object.hasOwn(context, identifier[0])) throw new Error('unknown identifier');
-      index += identifier[0].length;
-      let value = context[identifier[0]];
+      const name = identifier[0];
+      if (name === 'true') {
+        index += name.length;
+        return true;
+      }
+      if (name === 'false') {
+        index += name.length;
+        return false;
+      }
+      if (name === 'null') {
+        index += name.length;
+        return null;
+      }
+      if (name === 'undefined') {
+        index += name.length;
+        return undefined;
+      }
+      if (FORBIDDEN_IDENTIFIERS.has(name)) throw new Error('forbidden identifier');
+      if (!Object.hasOwn(context, name)) throw new Error('unknown identifier');
+      index += name.length;
+      let value = context[name];
       while (true) {
         skip();
         if (text[index] === '.') {
@@ -403,10 +629,13 @@ function evaluateExpression(source, context) {
         }
         if (text[index] === '[') {
           index++;
-          const key = parseAdditive();
+          const key = parseConditional();
           skip();
           if (text[index] !== ']') throw new Error('expected ]');
           index++;
+          if (typeof key === 'string' && FORBIDDEN_IDENTIFIERS.has(key)) {
+            throw new Error('invalid property');
+          }
           value = value?.[key];
           continue;
         }
@@ -418,14 +647,29 @@ function evaluateExpression(source, context) {
     throw new Error('unexpected token');
   }
 
+  function parseUnary() {
+    skip();
+    const char = text[index];
+    if (char === '-' || char === '+') {
+      index++;
+      const value = parseUnary();
+      return char === '-' ? -value : +value;
+    }
+    if (char === '!') {
+      index++;
+      return !parseUnary();
+    }
+    return parsePrimary();
+  }
+
   function parseMultiplicative() {
-    let value = parsePrimary();
+    let value = parseUnary();
     while (true) {
       skip();
       const op = text[index];
       if (op !== '*' && op !== '/' && op !== '%') break;
       index++;
-      const right = parsePrimary();
+      const right = parseUnary();
       value = op === '*' ? value * right : op === '/' ? value / right : value % right;
     }
     return value;
@@ -444,7 +688,55 @@ function evaluateExpression(source, context) {
     return value;
   }
 
-  const value = parseAdditive();
+  function parseComparison() {
+    let value = parseAdditive();
+    while (true) {
+      skip();
+      const pair = text.slice(index, index + 2);
+      const op = pair === '<=' || pair === '>=' ? pair : (text[index] === '<' || text[index] === '>' ? text[index] : null);
+      if (!op) break;
+      index += op.length;
+      const right = parseAdditive();
+      if (op === '<') value = value < right;
+      else if (op === '>') value = value > right;
+      else if (op === '<=') value = value <= right;
+      else value = value >= right;
+    }
+    return value;
+  }
+
+  function parseEquality() {
+    let value = parseComparison();
+    while (true) {
+      skip();
+      const triple = text.slice(index, index + 3);
+      let op = triple === '===' || triple === '!==' ? triple : null;
+      if (!op) {
+        const pair = text.slice(index, index + 2);
+        op = pair === '==' || pair === '!=' ? pair : null;
+      }
+      if (!op) break;
+      index += op.length;
+      const right = parseComparison();
+      value = op === '==' || op === '===' ? value === right : value !== right;
+    }
+    return value;
+  }
+
+  function parseConditional() {
+    const value = parseEquality();
+    skip();
+    if (text[index] !== '?') return value;
+    index++;
+    const truthy = parseConditional();
+    skip();
+    if (text[index] !== ':') throw new Error('expected :');
+    index++;
+    const falsy = parseConditional();
+    return value ? truthy : falsy;
+  }
+
+  const value = parseConditional();
   skip();
   if (index !== text.length) throw new Error('trailing input');
   return value;
@@ -463,7 +755,7 @@ function interpolateTemplate(value, context) {
 function resolveAttributes(node, context) {
   const attrs = new Map();
   for (const attr of node.attrs) {
-    const name = attr.name.toLowerCase();
+    const name = normalizeAttrName(attr.name);
     if (attrs.has(name)) continue;
     let value;
     if (attr.value === null) value = true;
@@ -487,7 +779,8 @@ function resolveAttributes(node, context) {
 
 function asNumber(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim())) {
+  if (typeof value === 'string' &&
+      /^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) {
     const number = Number(value.trim());
     return Number.isFinite(number) ? number : null;
   }
@@ -506,6 +799,14 @@ function asColor(value) {
   if (HEX_COLOR_RE.test(text)) return text;
   if (/^(?:none|transparent|currentcolor)$/i.test(text)) return text;
   return null;
+}
+
+function resolveColor(value, theme) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  const color = asColor(text);
+  if (color) return color;
+  return THEME_TOKENS[theme === 'dark' ? 'dark' : 'light'][text.toLowerCase()] ?? null;
 }
 
 function asLength(value) {
@@ -533,11 +834,19 @@ function svgTextAnchor(value) {
   return null;
 }
 
+function weightValue(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const number = asNumber(value);
+  if (number !== null && number >= 100 && number <= 900) return number;
+  return WEIGHT_MAP[String(value).toLowerCase()] ?? fallback;
+}
+
 function spacingValue(value) {
   if (value === undefined || value === null) return null;
   const number = asNumber(value);
   if (number !== null) return number >= 0 ? `${number * SPACE_UNIT}px` : null;
-  return SPACE_NAMED[String(value).toLowerCase()] ? `${SPACE_NAMED[String(value).toLowerCase()]}px` : null;
+  const named = SPACE_NAMED[String(value).toLowerCase()];
+  return named ? `${named}px` : null;
 }
 
 function radiusValue(value) {
@@ -554,76 +863,108 @@ function fontSizeValue(value, fallback) {
   return FONT_SIZE_MAP[String(value).toLowerCase()] ?? fallback;
 }
 
+function iconSize(value) {
+  const length = asLength(value);
+  if (length) return length;
+  const number = asNumber(value);
+  if (number !== null && number > 0 && number <= 200) return `${number}px`;
+  return FONT_SIZE_MAP[String(value ?? '').toLowerCase()] ?? '20px';
+}
+
+function borderStyle(value, theme) {
+  if (value === true) return `1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return /^\d+(?:\.\d+)?px\s+solid\s+(?:#[0-9a-fA-F]{3,8}|[a-z]+)$/i.test(text) ? text : null;
+  }
+  if (value && typeof value === 'object') {
+    const size = asNumber(value.size) ?? 1;
+    if (!(size >= 0 && size <= 20)) return null;
+    const color = asColor(value.color) ?? resolveColor('border', theme) ?? '#e2e8f0';
+    return `${size}px solid ${color}`;
+  }
+  return null;
+}
+
 function styleString(styles) {
   return escapeHtml(styles.filter(Boolean).join(';'));
+}
+
+function expressionText(node, context) {
+  const value = evaluateExpression(node.expr, context);
+  if (value === undefined || value === null || typeof value === 'object') {
+    throw new Error('unrenderable expression');
+  }
+  return String(value);
 }
 
 function renderPlainText(node, context) {
   let text = '';
   for (const child of node.children) {
-    if (child.type === 'text') {
-      text += child.value;
-    } else if (child.type === 'expr') {
-      const value = evaluateExpression(child.expr, context);
-      if (value === undefined || value === null || typeof value === 'object') {
-        throw new Error('unrenderable expression');
-      }
-      text += String(value);
-    } else {
-      throw new Error('unexpected nested element');
-    }
+    if (child.type === 'text') text += child.value;
+    else if (child.type === 'expr') text += expressionText(child, context);
+    else throw new Error('unexpected nested element');
   }
   return escapeHtml(text.trim());
 }
 
-function renderEach(node, context, renderer) {
+function renderInlineContent(node, context) {
+  let source = '';
+  for (const child of node.children) {
+    if (child.type === 'text') source += child.value;
+    else if (child.type === 'expr') source += expressionText(child, context);
+    else throw new Error('unexpected nested element');
+  }
+  return renderInline(escapeHtml(source.trim()));
+}
+
+function renderEach(node, context, renderChildren) {
   const value = evaluateExpression(node.expr, context);
   if (!Array.isArray(value)) throw new Error('each expects an array');
   if (value.length > MAX_EACH_ITEMS) throw new Error('each is too large');
   return value.map((item, index) => {
     const scope = { ...context, [node.item]: item };
     if (node.indexVar) scope[node.indexVar] = index;
-    return node.children.map(child => renderer(child, scope)).join('');
+    return renderChildren(node.children, scope);
   }).join('');
 }
 
-function renderCardChild(node, context) {
-  if (node.type === 'text') {
-    const text = node.value.trim();
-    return text ? `<div class="rich-card-text">${escapeHtml(text)}</div>` : '';
-  }
-  if (node.type === 'expr') {
-    const value = evaluateExpression(node.expr, context);
-    if (value === undefined || value === null || typeof value === 'object') {
-      throw new Error('unrenderable expression');
-    }
-    return `<div class="rich-card-text">${escapeHtml(String(value))}</div>`;
-  }
-  if (node.type === 'each') return renderEach(node, context, renderCardChild);
-  return renderCardElement(node, context);
+function renderIf(node, context, renderChildren) {
+  const value = evaluateExpression(node.expr, context);
+  return renderChildren(value ? node.children : node.elseChildren, context);
 }
 
-function renderCardContainer(node, context) {
-  const attrs = resolveAttributes(node, context);
-  const alignItems = {
-    start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch'
-  }[String(attrs.get('align') ?? '').toLowerCase()] ?? 'center';
-  const justifyContent = {
-    start: 'flex-start', center: 'center', end: 'flex-end',
-    between: 'space-between', around: 'space-around'
-  }[String(attrs.get('justify') ?? '').toLowerCase()] ?? 'center';
+function renderCardChildren(children, context) {
+  let html = '';
+  let inline = '';
+  const flush = () => {
+    const text = inline.trim();
+    if (text) html += `<div class="rich-card-text">${renderInline(escapeHtml(text))}</div>`;
+    inline = '';
+  };
 
-  const styles = [
-    'display:flex',
-    `flex-direction:${node.name === 'row' ? 'row' : 'column'}`,
-    `align-items:${alignItems}`,
-    `justify-content:${justifyContent}`,
-    'box-sizing:border-box'
-  ];
-  const background = asColor(attrs.get('background') ?? attrs.get('bg'));
+  for (const child of children) {
+    if (child.type === 'text') {
+      inline += child.value;
+      continue;
+    }
+    if (child.type === 'expr') {
+      inline += expressionText(child, context);
+      continue;
+    }
+    flush();
+    if (child.type === 'each') html += renderEach(child, context, renderCardChildren);
+    else if (child.type === 'if') html += renderIf(child, context, renderCardChildren);
+    else html += renderCardElement(child, context);
+  }
+  flush();
+  return html;
+}
+
+function applyContainerPaint(styles, attrs, theme) {
+  const background = resolveColor(attrs.get('background') ?? attrs.get('bg'), theme);
   if (background) styles.push(`background-color:${background}`);
-  const theme = String(attrs.get('theme') ?? '').toLowerCase();
-  const color = asColor(attrs.get('color')) ?? (theme === 'dark' ? '#ffffff' : null);
+  const color = resolveColor(attrs.get('color'), theme) ?? (theme === 'dark' ? THEME_TOKENS.dark.text : null);
   if (color) styles.push(`color:${color}`);
   const radius = radiusValue(attrs.get('radius'));
   if (radius) styles.push(`border-radius:${radius}`);
@@ -631,30 +972,120 @@ function renderCardContainer(node, context) {
   if (padding) styles.push(`padding:${padding}`);
   const gap = spacingValue(attrs.get('gap'));
   if (gap) styles.push(`gap:${gap}`);
-  const textAlign = asTextAlign(attrs.get('textalign'));
+  const border = borderStyle(attrs.get('border'), theme);
+  if (border) styles.push(`border:${border}`);
+  const textAlign = asTextAlign(attrs.get('text-align'));
   if (textAlign) styles.push(`text-align:${textAlign}`);
+}
 
-  const children = node.children.map(child => renderCardChild(child, context)).join('');
-  return `<div class="rich-card" style="${styleString(styles)}">${children}</div>`;
+function renderCardContainer(node, context, root) {
+  const attrs = resolveAttributes(node, context);
+  const theme = String(attrs.get('theme') ?? context.theme ?? 'light').toLowerCase() === 'dark'
+    ? 'dark'
+    : 'light';
+  const scope = { ...context, theme };
+  const isRow = node.name === 'row';
+  const alignItems = {
+    start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch'
+  }[String(attrs.get('align') ?? '').toLowerCase()] ?? (isRow ? 'center' : 'stretch');
+  const justifyContent = {
+    start: 'flex-start', center: 'center', end: 'flex-end',
+    between: 'space-between', around: 'space-around'
+  }[String(attrs.get('justify') ?? '').toLowerCase()] ?? 'flex-start';
+
+  const styles = [
+    'display:flex',
+    `flex-direction:${isRow ? 'row' : 'column'}`,
+    `align-items:${alignItems}`,
+    `justify-content:${justifyContent}`,
+    'box-sizing:border-box',
+    'min-width:0'
+  ];
+  applyContainerPaint(styles, attrs, theme);
+
+  const size = asLength(attrs.get('size'));
+  if (size) styles.push(`width:${size}`, `height:${size}`, 'flex:0 0 auto');
+  const flex = asNumber(attrs.get('flex'));
+  if (flex !== null && flex >= 0 && flex <= 20) styles.push(`flex:${flex}`);
+
+  const children = renderCardChildren(node.children, scope);
+  const cls = root ? 'rich-card' : 'rich-box';
+  return `<div class="${cls}" style="${styleString(styles)}">${children}</div>`;
+}
+
+function renderCardGrid(node, context, root) {
+  const attrs = resolveAttributes(node, context);
+  const theme = String(attrs.get('theme') ?? context.theme ?? 'light').toLowerCase() === 'dark'
+    ? 'dark'
+    : 'light';
+  const scope = { ...context, theme };
+  const columns = Math.max(1, Math.min(6, Math.round(asNumber(attrs.get('columns')) ?? 1)));
+  const gap = spacingValue(attrs.get('gap')) ?? '8px';
+  const styles = [
+    'display:grid',
+    `grid-template-columns:repeat(${columns},minmax(0,1fr))`,
+    `gap:${gap}`,
+    'box-sizing:border-box',
+    'align-items:stretch',
+    'width:100%',
+    'min-width:0'
+  ];
+  applyContainerPaint(styles, attrs, theme);
+
+  const children = renderCardChildren(node.children, scope);
+  const cls = root ? 'rich-card' : 'rich-card-grid';
+  return `<div class="${cls}" style="${styleString(styles)}">${children}</div>`;
 }
 
 function renderCardText(node, context) {
   const attrs = resolveAttributes(node, context);
   const isTitle = node.name === 'title';
   const styles = [`font-size:${fontSizeValue(attrs.get('size'), isTitle ? '18px' : '14px')}`];
-  const color = asColor(attrs.get('color'));
+  const color = resolveColor(attrs.get('color'), context.theme ?? 'light');
   if (color) styles.push(`color:${color}`);
-  const textAlign = asTextAlign(attrs.get('textalign'));
+  const textAlign = asTextAlign(attrs.get('text-align'));
   if (textAlign) styles.push(`text-align:${textAlign}`);
-  styles.push(`font-weight:${isTitle ? 600 : 400}`);
-  const content = renderPlainText(node, context);
+  styles.push(`font-weight:${weightValue(attrs.get('weight'), isTitle ? 600 : 400)}`);
+  const content = renderInlineContent(node, context);
   return `<div class="rich-card-${isTitle ? 'title' : 'text'}" style="${styleString(styles)}">${content}</div>`;
+}
+
+function renderCardCaption(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = context.theme ?? 'light';
+  const styles = [
+    `font-size:${fontSizeValue(attrs.get('size'), '12px')}`,
+    `color:${resolveColor(attrs.get('color'), theme) ?? resolveColor('muted', theme) ?? '#64748b'}`,
+    `font-weight:${weightValue(attrs.get('weight'), 400)}`
+  ];
+  const textAlign = asTextAlign(attrs.get('text-align'));
+  if (textAlign) styles.push(`text-align:${textAlign}`);
+  return `<div class="rich-card-caption" style="${styleString(styles)}">${renderInlineContent(node, context)}</div>`;
 }
 
 function renderCardSpacer(node, context) {
   const attrs = resolveAttributes(node, context);
-  const height = spacingValue(attrs.get('minsize') ?? attrs.get('size')) ?? '4px';
+  const height = spacingValue(attrs.get('min-size') ?? attrs.get('size')) ?? '4px';
   return `<div class="rich-card-spacer" style="height:${height}"></div>`;
+}
+
+function renderCardDivider(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = context.theme ?? 'light';
+  const color = resolveColor(attrs.get('color'), theme) ?? resolveColor('border', theme) ?? '#e2e8f0';
+  return `<div class="rich-card-divider" style="border-top:1px solid ${color}"></div>`;
+}
+
+function renderCardIcon(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const name = String(attrs.get('name') ?? '').toLowerCase();
+  const paths = ICON_PATHS[name] ?? ICON_PATHS.dot;
+  const size = iconSize(attrs.get('size'));
+  const color = resolveColor(attrs.get('color'), context.theme ?? 'light') ?? 'currentColor';
+  return `<svg class="rich-card-icon" viewBox="0 0 24 24" ` +
+    `style="width:${size};height:${size};color:${color}" fill="none" stroke="currentColor" ` +
+    `stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `${paths}</svg>`;
 }
 
 function svgPaintAttrs(attrs) {
@@ -669,6 +1100,12 @@ function svgPaintAttrs(attrs) {
   }
   const strokeWidth = asNumber(attrs.get('stroke-width'));
   if (strokeWidth !== null && strokeWidth >= 0) parts.push(`stroke-width="${strokeWidth}"`);
+  const dashArray = attrs.get('stroke-dasharray');
+  if (typeof dashArray === 'string' && DASH_ARRAY_RE.test(dashArray.trim())) {
+    parts.push(`stroke-dasharray="${escapeHtml(dashArray.trim())}"`);
+  }
+  const dashOffset = asNumber(attrs.get('stroke-dashoffset'));
+  if (dashOffset !== null) parts.push(`stroke-dashoffset="${dashOffset}"`);
   const linecap = String(attrs.get('stroke-linecap') ?? '').toLowerCase();
   if (linecap === 'butt' || linecap === 'round' || linecap === 'square') {
     parts.push(`stroke-linecap="${linecap}"`);
@@ -680,13 +1117,29 @@ function svgPaintAttrs(attrs) {
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
+function svgTextElement(node, attrs, context) {
+  const x = asNumber(attrs.get('x'));
+  const y = asNumber(attrs.get('y'));
+  if (x === null || y === null) throw new Error('invalid svg text');
+  const parts = [`x="${x}"`, `y="${y}"`];
+  const fill = asColor(attrs.get('fill'));
+  if (fill) parts.push(`fill="${fill}"`);
+  parts.push(`font-size="${fontSizeValue(attrs.get('size') ?? attrs.get('font-size'), '14px')}"`);
+  const weight = weightValue(attrs.get('font-weight') ?? attrs.get('weight'), null);
+  if (weight !== null) parts.push(`font-weight="${weight}"`);
+  const anchor = svgTextAnchor(attrs.get('text-anchor') ?? attrs.get('text-align'));
+  if (anchor) parts.push(`text-anchor="${anchor}"`);
+  const baseline = String(attrs.get('dominant-baseline') ?? '').toLowerCase();
+  if (DOMINANT_BASELINES.has(baseline)) parts.push(`dominant-baseline="${baseline}"`);
+  return `<text ${parts.join(' ')}>${renderPlainText(node, context)}</text>`;
+}
+
 function renderSvgElement(node, context) {
   const attrs = resolveAttributes(node, context);
   const name = node.name;
 
   if (name === 'g') {
-    const children = node.children.map(child => renderSvgChild(child, context)).join('');
-    return `<g>${children}</g>`;
+    return `<g>${renderSvgChildren(node.children, context)}</g>`;
   }
 
   if (name === 'title') {
@@ -750,47 +1203,58 @@ function renderSvgElement(node, context) {
   }
 
   if (name === 'text') {
-    const x = asNumber(attrs.get('x'));
-    const y = asNumber(attrs.get('y'));
-    if (x === null || y === null) throw new Error('invalid svg text');
-    const parts = [`x="${x}"`, `y="${y}"`];
-    const fill = asColor(attrs.get('fill'));
-    if (fill) parts.push(`fill="${fill}"`);
-    parts.push(`font-size="${fontSizeValue(attrs.get('size') ?? attrs.get('font-size'), '14px')}"`);
-    const anchor = svgTextAnchor(attrs.get('textalign') ?? attrs.get('text-anchor'));
-    if (anchor) parts.push(`text-anchor="${anchor}"`);
-    return `<text ${parts.join(' ')}>${renderPlainText(node, context)}</text>`;
+    return svgTextElement(node, attrs, context);
   }
 
   throw new Error(`unsupported svg element: ${name}`);
 }
 
-function renderSvgChild(node, context) {
-  if (node.type === 'text') {
-    if (node.value.trim()) throw new Error('unexpected text inside svg');
-    return '';
+function renderSvgChildren(children, context) {
+  let html = '';
+  for (const child of children) {
+    if (child.type === 'text') {
+      if (child.value.trim()) throw new Error('unexpected text inside svg');
+      continue;
+    }
+    if (child.type === 'expr') throw new Error('unexpected expression inside svg');
+    if (child.type === 'each') {
+      html += renderEach(child, context, renderSvgChildren);
+      continue;
+    }
+    if (child.type === 'if') {
+      html += renderIf(child, context, renderSvgChildren);
+      continue;
+    }
+    html += renderSvgElement(child, context);
   }
-  if (node.type === 'expr') throw new Error('unexpected expression inside svg');
-  if (node.type === 'each') return renderEach(node, context, renderSvgChild);
-  return renderSvgElement(node, context);
+  return html;
 }
 
 function renderCardSvg(node, context) {
   const attrs = resolveAttributes(node, context);
-  const viewBox = typeof attrs.get('viewbox') === 'string' ? attrs.get('viewbox').trim() : '0 0 100 100';
+  const viewBox = typeof attrs.get('view-box') === 'string'
+    ? attrs.get('view-box').trim()
+    : '0 0 100 100';
   if (!VIEWBOX_RE.test(viewBox)) throw new Error('invalid viewBox');
-  const width = asLength(attrs.get('size')) ?? asLength(attrs.get('width')) ?? '160px';
-  const height = asLength(attrs.get('height')) ?? width;
-  const children = node.children.map(child => renderSvgChild(child, context)).join('');
+  const width = asLength(attrs.get('size')) ?? asLength(attrs.get('width')) ?? '100%';
+  const height = asLength(attrs.get('height'));
+  const sizing = height ? `width:${width};height:${height}` : `width:${width};height:auto`;
+  const children = renderSvgChildren(node.children, context);
   return `<svg class="rich-card-svg" viewBox="${escapeHtml(viewBox)}" ` +
-    `style="width:${width};height:${height}" xmlns="http://www.w3.org/2000/svg" ` +
-    `aria-hidden="true">${children}</svg>`;
+    `style="${sizing}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${children}</svg>`;
 }
 
-function renderCardElement(node, context) {
-  if (COMPONENT_ROOT_TAGS.has(node.name)) return renderCardContainer(node, context);
+function renderCardElement(node, context, root = false) {
+  if (node.name === 'grid') return renderCardGrid(node, context, root);
+  if (node.name === 'box' || node.name === 'card' || node.name === 'row' ||
+      node.name === 'column' || node.name === 'grid-item') {
+    return renderCardContainer(node, context, root);
+  }
   if (node.name === 'title' || node.name === 'text') return renderCardText(node, context);
+  if (node.name === 'caption') return renderCardCaption(node, context);
   if (node.name === 'spacer') return renderCardSpacer(node, context);
+  if (node.name === 'divider') return renderCardDivider(node, context);
+  if (node.name === 'icon') return renderCardIcon(node, context);
   if (node.name === 'svg') return renderCardSvg(node, context);
   throw new Error(`unsupported component: ${node.name}`);
 }
@@ -811,7 +1275,7 @@ function renderComponentBlock(source) {
       if (node.type !== 'tag' || !COMPONENT_ROOT_TAGS.has(node.name)) {
         throw new Error('unsupported root');
       }
-      return renderCardElement(node, {});
+      return renderCardElement(node, {}, true);
     }).join('\n');
   } catch {
     return null;
