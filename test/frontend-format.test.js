@@ -139,30 +139,133 @@ test('renderMarkdown starts and ends a table without swallowing adjacent paragra
   assert.match(html, /<p>尾声<\/p>/);
 });
 
-test('renderMarkdown renders markup component blocks as escaped preformatted text', () => {
+test('renderMarkdown renders unknown markup component blocks as escaped preformatted text', () => {
   const input = [
-    '<box background="#123b32" theme="dark" radius="xl" padding={6} align="center" gap={3}>',
+    '<widget background="#123b32" theme="dark" radius="xl" padding={6} align="center" gap={3}>',
     '<svg viewBox="0 0 80 80" size="64px">',
     '{#each [[40,17],[60,28.5]] as p,i}',
     '<circle cx={p[0]} cy={p[1]} r="9.5" fill="#b6e9d5" opacity={.65+i*.07}/>',
     '{/each}',
     '</svg>',
     '<title size="2xl" color="#ffffff">Hively 合粒</title>',
-    '</box>',
+    '</widget>',
     '',
     '后面的说明'
   ].join('\n');
 
   const html = renderMarkdown(input);
   assert.match(html, /<pre class="raw-markup"><code>/);
-  assert.match(html, /&lt;box background=&quot;#123b32&quot;/);
+  assert.match(html, /&lt;widget background=&quot;#123b32&quot;/);
   assert.match(html, /&lt;svg viewBox=&quot;0 0 80 80&quot; size=&quot;64px&quot;&gt;/);
   assert.match(html, /\{#each \[\[40,17\],\[60,28\.5\]\] as p,i\}/);
-  assert.match(html, /&lt;\/box&gt;/);
-  assert.equal(html.includes('<box'), false);
+  assert.match(html, /&lt;\/widget&gt;/);
+  assert.equal(html.includes('<widget'), false);
   assert.equal(html.includes('<circle'), false);
   assert.equal(html.includes('<svg'), false);
   assert.match(html, /<p>后面的说明<\/p>/);
+});
+
+test('renderMarkdown renders the known component DSL as a safe card', () => {
+  const input = [
+    '<box background="#123b32" theme="dark" radius="xl" padding={6} align="center" gap={3}>',
+    '<svg viewBox="0 0 80 80" size="64px">',
+    '{#each [[40,17],[60,28.5],[60,51.5],[40,63],[20,51.5],[20,28.5]] as p,i}',
+    '<circle cx={p[0]} cy={p[1]} r="9.5" fill="#b6e9d5" opacity={.65+i*.07}/>',
+    '{/each}',
+    '<circle cx="40" cy="40" r="10" fill="#ffffff"/>',
+    '</svg>',
+    '<title size="2xl" color="#ffffff">Hively 合粒</title>',
+    '<spacer minSize={3}/>',
+    '<title size="2xl" color="#ffffff" textAlign="center">Get Things Done with AI Agents.</title>',
+    '<title size="xl" color="#b6e9d5" textAlign="center">让 AI 合力，把事情做成。</title>',
+    '<spacer minSize={3}/>',
+    '<text size="sm" color="#b6e9d5">Goal-Driven AI Workspace</text>',
+    '<text size="sm" color="#b6e9d5">目标驱动的 AI 工作平台</text>',
+    '</box>',
+    '',
+    '后面的说明'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card"/);
+  assert.match(html, /background-color:#123b32/);
+  assert.match(html, /border-radius:24px/);
+  assert.match(html, /padding:24px/);
+  assert.match(html, /gap:12px/);
+  assert.match(html, /<svg[^>]*viewBox="0 0 80 80"/);
+  assert.equal((html.match(/<circle/g) ?? []).length, 7);
+  assert.match(html, /opacity="0.65"/);
+  assert.match(html, /opacity="1"/);
+  assert.match(html, />Hively 合粒</);
+  assert.match(html, />Get Things Done with AI Agents\.</);
+  assert.match(html, />让 AI 合力，把事情做成。</);
+  assert.match(html, />Goal-Driven AI Workspace</);
+  assert.match(html, />目标驱动的 AI 工作平台</);
+  assert.match(html, /class="rich-card-spacer" style="height:12px"/);
+  assert.equal(html.includes('{#each'), false);
+  assert.equal(html.includes('<box'), false);
+  assert.equal(html.includes('raw-markup'), false);
+  assert.match(html, /<p>后面的说明<\/p>/);
+});
+
+test('renderMarkdown ignores unsafe card attributes and escapes card text', () => {
+  const input = [
+    '<box background="url(javascript:alert(1))" padding="4" onclick="alert(1)">',
+    '<title color="red; background:url(x)" textAlign="center">A &amp; B</title>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, /<div class="rich-card"/);
+  assert.match(html, /padding:16px/);
+  assert.equal(html.includes('onclick'), false);
+  assert.equal(html.includes('javascript:'), false);
+  assert.equal(html.includes('background:url'), false);
+  assert.equal(html.includes('background-color'), false);
+  assert.match(html, />A &amp;amp; B</);
+});
+
+test('renderMarkdown falls back to raw source when a card contains unknown components', () => {
+  const html = renderMarkdown([
+    '<box background="#123b32">',
+    '<widget>text</widget>',
+    '</box>'
+  ].join('\n'));
+
+  assert.match(html, /<pre class="raw-markup"><code>/);
+  assert.match(html, /&lt;box background=&quot;#123b32&quot;&gt;/);
+  assert.match(html, /&lt;widget&gt;text&lt;\/widget&gt;/);
+  assert.equal(html.includes('<widget'), false);
+});
+
+test('renderMarkdown keeps card blocks together across blank lines', () => {
+  const html = renderMarkdown([
+    '<box background="#123b32">',
+    '<title>One</title>',
+    '',
+    '<text>Two</text>',
+    '</box>',
+    '',
+    '后面的说明'
+  ].join('\n'));
+
+  assert.match(html, /<div class="rich-card"/);
+  assert.match(html, />One</);
+  assert.match(html, />Two</);
+  assert.equal(html.includes('raw-markup'), false);
+  assert.match(html, /<p>后面的说明<\/p>/);
+});
+
+test('renderMarkdown does not evaluate card expressions that reference unknown values', () => {
+  const html = renderMarkdown([
+    '<box>',
+    '<title>{alert(1)}</title>',
+    '</box>'
+  ].join('\n'));
+
+  assert.match(html, /<pre class="raw-markup"><code>/);
+  assert.equal(html.includes('<script'), false);
+  assert.equal(html.includes('alert(1)'), true);
 });
 
 test('renderMarkdown keeps pipes inside table code spans', () => {

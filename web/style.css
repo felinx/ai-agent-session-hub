@@ -833,6 +833,47 @@ details[open] > summary.detail-toggle .chevron {
   white-space: pre;
 }
 
+/* Known component DSL cards. Layout, colors and spacing come from validated inline
+   attributes; these rules supply the parts that must not depend on input. */
+.markdown .rich-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 12px 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  line-height: 1.35;
+  overflow: hidden;
+}
+
+.markdown .rich-card-title,
+.markdown .rich-card-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.markdown .rich-card-title {
+  line-height: 1.2;
+}
+
+.markdown .rich-card-text {
+  line-height: 1.45;
+}
+
+.markdown .rich-card-svg {
+  display: block;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.markdown .rich-card-spacer {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
 .markdown a {
   color: var(--accent);
 }
