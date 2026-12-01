@@ -1574,6 +1574,7 @@ function renderCardContainer(node, context, root) {
     'min-width:0'
   ];
   applyContainerPaint(styles, attrs, theme);
+  if (isRow && attrs.get('gap') === undefined) styles.push('gap:8px');
 
   const size = asLength(attrs.get('size'));
   if (size) styles.push(`width:${size}`, `height:${size}`, 'flex:0 0 auto');

@@ -236,6 +236,14 @@ test('renderMarkdown keeps svg group paint attributes and inherits font size', (
   assert.match(html, /<g font-size="9px"><text x="10" y="30" font-size="9px">A<\/text><\/g>/);
 });
 
+test('renderMarkdown gives rows a default gap and honors explicit gaps', () => {
+  const html = renderMarkdown(
+    '<row><text>A</text><text>B</text></row>\n<row gap={1}><text>C</text><text>D</text></row>'
+  );
+  assert.match(html, /flex-direction:row;align-items:center;justify-content:flex-start;box-sizing:border-box;min-width:0;gap:8px/);
+  assert.match(html, /flex-direction:row;align-items:center;justify-content:flex-start;box-sizing:border-box;min-width:0;gap:4px/);
+});
+
 test('renderMarkdown ignores unsafe card attributes and escapes card text', () => {
   const input = [
     '<box background="url(javascript:alert(1))" padding="4" onclick="alert(1)">',
