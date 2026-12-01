@@ -140,7 +140,7 @@ const COMPONENT_ROOT_TAGS = new Set([
   'title', 'text', 'caption', 'spacer', 'divider', 'icon', 'svg',
   'button', 'checkbox', 'label', 'input', 'select', 'slider', 'textarea',
   'radio', 'radio-group', 'segmented-control', 'pressable', 'list', 'list-item', 'badge',
-  'table', 'table-row', 'table-cell'
+  'table', 'table-row', 'table-cell', 'date-picker'
 ]);
 const SELF_FRAMED_ROOT_TAGS = new Set(['box', 'card', 'row', 'column', 'grid']);
 const PLAIN_ROOT_TAGS = new Set(['caption', 'text', 'title', 'spacer', 'divider', 'svg', 'icon']);
@@ -1784,6 +1784,29 @@ function renderCardTableCell(node, context) {
   return `<td class="rich-card-table-cell" style="${styleString(styles)}">${children}</td>`;
 }
 
+function renderCardDatePicker(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const raw = attrs.get('value');
+  const muted = raw === undefined || raw === null || raw === '';
+  const text = muted ? 'YYYY-MM-DD' : displayText(raw);
+  const styles = [
+    'display:inline-flex',
+    'align-items:center',
+    'gap:6px',
+    `border:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`,
+    `background-color:${resolveColor('background', theme) ?? '#ffffff'}`,
+    `color:${muted ? (resolveColor('muted', theme) ?? '#64748b') : (resolveColor('text', theme) ?? '#1e293b')}`,
+    'border-radius:8px',
+    'padding:8px 10px',
+    'font-size:13px',
+    'min-height:18px',
+    'box-sizing:border-box'
+  ];
+  return `<span class="rich-card-date-picker${muted ? ' is-placeholder' : ''}" ` +
+    `style="${styleString(styles)}">${escapeHtml(text)}</span>`;
+}
+
 function renderCardBadge(node, context) {
   const attrs = resolveAttributes(node, context);
   const theme = cardTheme(context);
@@ -2235,6 +2258,7 @@ function renderCardElement(node, context, root = false) {
   else if (node.name === 'table') html = renderCardTable(node, context);
   else if (node.name === 'table-row') html = renderCardTableRow(node, context);
   else if (node.name === 'table-cell') html = renderCardTableCell(node, context);
+  else if (node.name === 'date-picker') html = renderCardDatePicker(node, context);
   else throw new Error(`unsupported component: ${node.name}`);
 
   if (root && !SELF_FRAMED_ROOT_TAGS.has(node.name) && !PLAIN_ROOT_TAGS.has(node.name)) {

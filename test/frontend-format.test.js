@@ -616,6 +616,13 @@ test('renderMarkdown renders table components', () => {
   assert.equal(html.includes('raw-markup'), false);
 });
 
+test('renderMarkdown renders date-picker components', () => {
+  const html = renderMarkdown('<card><row><date-picker value="2026-12-01"/></row></card>');
+  assert.match(html, /class="rich-card-date-picker"/);
+  assert.match(html, />2026-12-01</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
 test('renderMarkdown renders object padding attributes', () => {
   const html = renderMarkdown('<box padding={{left:3,top:1}}>x</box>');
   assert.match(html, /padding:4px 0 0 12px/);
