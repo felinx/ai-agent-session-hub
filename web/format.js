@@ -568,6 +568,7 @@ const OBJECT_MARKER = Object.freeze({ builtin: 'Object' });
 const BOOLEAN_MARKER = Object.freeze({ builtin: 'Boolean' });
 const STRING_MARKER = Object.freeze({ builtin: 'String' });
 const NUMBER_MARKER = Object.freeze({ builtin: 'Number' });
+const DATE_MARKER = Object.freeze({ builtin: 'Date' });
 const MATH_CONSTANTS = Object.freeze({ PI: Math.PI, E: Math.E });
 const MATH_FUNCTIONS = Object.freeze({
   abs: Math.abs,
@@ -875,7 +876,9 @@ function evaluateExpression(source, context) {
     if (value === MATH_MARKER) {
       return Object.hasOwn(MATH_CONSTANTS, name) ? MATH_CONSTANTS[name] : { __method: name };
     }
-    if (value === ARRAY_MARKER || value === OBJECT_MARKER) return { __method: name };
+    if (value === ARRAY_MARKER || value === OBJECT_MARKER || value === DATE_MARKER) {
+      return { __method: name };
+    }
     return value[name];
   }
 
@@ -1000,7 +1003,38 @@ function evaluateExpression(source, context) {
     }
   }
 
+  function createDate(args) {
+    if (args.length === 0) return new Date();
+    if (args.length > 1) return new Date(...args.slice(0, 7).map(value => asNumber(value) ?? 0));
+    const value = args[0];
+    if (value instanceof Date) return new Date(value.getTime());
+    if (typeof value === 'number') return new Date(value);
+    if (typeof value === 'string') return new Date(value.slice(0, 64));
+    return new Date(NaN);
+  }
+
   function callProperty(owner, prop, args) {
+    if (owner === DATE_MARKER) {
+      if (prop === 'UTC') return Date.UTC(...args.map(value => asNumber(value) ?? 0));
+      if (prop === 'now') return Date.now();
+      return undefined;
+    }
+    if (owner instanceof Date) {
+      switch (prop) {
+        case 'toISOString': return owner.toISOString();
+        case 'toJSON': return owner.toJSON();
+        case 'getTime': return owner.getTime();
+        case 'getUTCFullYear': return owner.getUTCFullYear();
+        case 'getUTCMonth': return owner.getUTCMonth();
+        case 'getUTCDate': return owner.getUTCDate();
+        case 'getUTCDay': return owner.getUTCDay();
+        case 'getUTCHours': return owner.getUTCHours();
+        case 'getUTCMinutes': return owner.getUTCMinutes();
+        case 'toLocaleDateString': return owner.toLocaleDateString();
+        case 'toLocaleString': return owner.toLocaleString();
+        default: return undefined;
+      }
+    }
     if (owner === MATH_MARKER) {
       const fn = MATH_FUNCTIONS[prop];
       if (!fn) return undefined;
@@ -1021,8 +1055,12 @@ function evaluateExpression(source, context) {
     }
     if (Array.isArray(owner)) return callArrayMethod(owner, prop, args);
     if (typeof owner === 'string') return callStringMethod(owner, prop, args);
-    if (typeof owner === 'number' && prop === 'toFixed') {
-      return owner.toFixed(Math.max(0, Math.min(20, Number(args[0]) | 0)));
+    if (typeof owner === 'number') {
+      if (prop === 'toFixed') {
+        return owner.toFixed(Math.max(0, Math.min(20, Number(args[0]) | 0)));
+      }
+      if (prop === 'toLocaleString') return owner.toLocaleString();
+      return undefined;
     }
     return undefined;
   }
@@ -1077,6 +1115,7 @@ function evaluateExpression(source, context) {
         else if (value === BOOLEAN_MARKER) value = Boolean(args[0]);
         else if (value === STRING_MARKER) value = args[0] === undefined ? '' : String(args[0]);
         else if (value === NUMBER_MARKER) value = args[0] === undefined ? 0 : Number(args[0]);
+        else if (value === DATE_MARKER) value = createDate(args);
         else if (owner !== null && prop !== null) value = callProperty(owner, prop, args);
         else throw new Error('unsupported call');
         owner = null;
@@ -1134,6 +1173,14 @@ function evaluateExpression(source, context) {
         return undefined;
       }
       if (FORBIDDEN_IDENTIFIERS.has(name)) throw new Error('forbidden identifier');
+      if (name === 'new') {
+        index += name.length;
+        return parseUnary();
+      }
+      if (name === 'Date') {
+        index += name.length;
+        return DATE_MARKER;
+      }
       if (name === 'Math') {
         index += name.length;
         return MATH_MARKER;

@@ -561,6 +561,44 @@ test('renderMarkdown supports spread in body declarations', () => {
   assert.equal(html.includes('raw-markup'), false);
 });
 
+test('renderMarkdown supports toLocaleString in card expressions', () => {
+  const input = [
+    '{@body',
+    'const counts = [{n:"A",v:(66*2).toLocaleString()},{n:"B",v:(3286*1).toLocaleString()}];',
+    '}',
+    '<box>{#each counts as c}<text>{c.v}</text>{/each}</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, />132</);
+  assert.match(html, />3,286</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
+test('renderMarkdown evaluates Date values in card declarations', () => {
+  const input = [
+    '{@body',
+    'const [dt] = useState("2026-12-01")',
+    'const anchor=new Date((dt||"2026-12-01")+"T00:00:00Z")',
+    'const label=anchor.toISOString().slice(0,10)',
+    'const year=anchor.getUTCFullYear()',
+    'const month=anchor.getUTCMonth()',
+    'const stamp=Date.UTC(2026,11,1)',
+    '}',
+    '<box>',
+    '<text>{label}</text><text>{year}</text><text>{month}</text>',
+    '<text>{new Date(stamp).toISOString().slice(0,7)}</text>',
+    '</box>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.match(html, />2026-12-01</);
+  assert.match(html, />2026</);
+  assert.match(html, />11</);
+  assert.match(html, />2026-12</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
 test('renderMarkdown renders object padding attributes', () => {
   const html = renderMarkdown('<box padding={{left:3,top:1}}>x</box>');
   assert.match(html, /padding:4px 0 0 12px/);
