@@ -139,7 +139,8 @@ const COMPONENT_ROOT_TAGS = new Set([
   'box', 'card', 'row', 'column', 'grid', 'grid-item',
   'title', 'text', 'caption', 'spacer', 'divider', 'icon', 'svg',
   'button', 'checkbox', 'label', 'input', 'select', 'slider', 'textarea',
-  'radio', 'radio-group', 'segmented-control', 'pressable', 'list', 'list-item', 'badge'
+  'radio', 'radio-group', 'segmented-control', 'pressable', 'list', 'list-item', 'badge',
+  'table', 'table-row', 'table-cell'
 ]);
 const SELF_FRAMED_ROOT_TAGS = new Set(['box', 'card', 'row', 'column', 'grid']);
 const PLAIN_ROOT_TAGS = new Set(['caption', 'text', 'title', 'spacer', 'divider', 'svg', 'icon']);
@@ -1758,6 +1759,31 @@ function renderCardLabel(node, context) {
   return `<div class="rich-card-label">${renderInlineContent(node, context)}</div>`;
 }
 
+function renderCardTable(node, context) {
+  const children = renderCardChildren(node.children, { ...context, direction: 'column' });
+  return `<table class="rich-card-table">${children}</table>`;
+}
+
+function renderCardTableRow(node, context) {
+  const children = renderCardChildren(node.children, { ...context, direction: 'row' });
+  return `<tr class="rich-card-table-row">${children}</tr>`;
+}
+
+function renderCardTableCell(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const theme = cardTheme(context);
+  const styles = [
+    'padding:8px 10px',
+    'vertical-align:middle',
+    'text-align:left',
+    `border-bottom:1px solid ${resolveColor('border', theme) ?? '#e2e8f0'}`
+  ];
+  const align = asTextAlign(attrs.get('text-align') ?? attrs.get('align'));
+  if (align) styles.push(`text-align:${align}`);
+  const children = renderCardChildren(node.children, { ...context, theme, direction: 'column' });
+  return `<td class="rich-card-table-cell" style="${styleString(styles)}">${children}</td>`;
+}
+
 function renderCardBadge(node, context) {
   const attrs = resolveAttributes(node, context);
   const theme = cardTheme(context);
@@ -2206,6 +2232,9 @@ function renderCardElement(node, context, root = false) {
   else if (node.name === 'list') html = renderCardList(node, context);
   else if (node.name === 'list-item') html = renderCardListItem(node, context);
   else if (node.name === 'badge') html = renderCardBadge(node, context);
+  else if (node.name === 'table') html = renderCardTable(node, context);
+  else if (node.name === 'table-row') html = renderCardTableRow(node, context);
+  else if (node.name === 'table-cell') html = renderCardTableCell(node, context);
   else throw new Error(`unsupported component: ${node.name}`);
 
   if (root && !SELF_FRAMED_ROOT_TAGS.has(node.name) && !PLAIN_ROOT_TAGS.has(node.name)) {

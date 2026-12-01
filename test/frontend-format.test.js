@@ -599,6 +599,23 @@ test('renderMarkdown evaluates Date values in card declarations', () => {
   assert.equal(html.includes('raw-markup'), false);
 });
 
+test('renderMarkdown renders table components', () => {
+  const html = renderMarkdown([
+    '<card>',
+    '<table>',
+    '<table-row><table-cell>模型名称</table-cell><table-cell>启用</table-cell></table-row>',
+    '<table-row><table-cell>Sonnet</table-cell><table-cell>是</table-cell></table-row>',
+    '</table>',
+    '</card>'
+  ].join('\n'));
+
+  assert.match(html, /<table class="rich-card-table"/);
+  assert.equal((html.match(/<tr[\s>]/g) ?? []).length, 2);
+  assert.equal((html.match(/<td[\s>]/g) ?? []).length, 4);
+  assert.match(html, />模型名称</);
+  assert.equal(html.includes('raw-markup'), false);
+});
+
 test('renderMarkdown renders object padding attributes', () => {
   const html = renderMarkdown('<box padding={{left:3,top:1}}>x</box>');
   assert.match(html, /padding:4px 0 0 12px/);
