@@ -216,6 +216,17 @@ test('renderMarkdown lets spacers grow along the container direction', () => {
   assert.match(html, /class="rich-card-spacer" style="flex:1 1 0;height:0;min-height:8px"/);
 });
 
+test('renderMarkdown keeps svg group paint attributes and inherits font size', () => {
+  const html = renderMarkdown(
+    '<box><svg viewBox="0 0 100 60">' +
+    '<g fill="none" stroke="currentColor" strokeOpacity=".5"><path d="M10 10 H90"/></g>' +
+    '<g fontSize="9"><text x="10" y="30">A</text></g>' +
+    '</svg></box>'
+  );
+  assert.match(html, /<g fill="none" stroke="currentColor" stroke-opacity="0.5">/);
+  assert.match(html, /<g font-size="9px"><text x="10" y="30" font-size="9px">A<\/text><\/g>/);
+});
+
 test('renderMarkdown ignores unsafe card attributes and escapes card text', () => {
   const input = [
     '<box background="url(javascript:alert(1))" padding="4" onclick="alert(1)">',

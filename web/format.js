@@ -1989,14 +1989,18 @@ function svgPaintAttrs(attrs) {
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
-function svgTextElement(node, attrs, context) {
+function svgTextElement(node, attrs, context, inheritedFontSize = null) {
   const x = asNumber(attrs.get('x'));
   const y = asNumber(attrs.get('y'));
   if (x === null || y === null) throw new Error('invalid svg text');
   const parts = [`x="${x}"`, `y="${y}"`];
   const fill = asColor(attrs.get('fill'));
   if (fill) parts.push(`fill="${fill}"`);
-  parts.push(`font-size="${fontSizeValue(attrs.get('size') ?? attrs.get('font-size'), '14px')}"`);
+  const fontSize = fontSizeValue(
+    attrs.get('size') ?? attrs.get('font-size'),
+    inheritedFontSize ?? '14px'
+  );
+  parts.push(`font-size="${fontSize}"`);
   const weight = weightValue(attrs.get('font-weight') ?? attrs.get('weight'), null);
   if (weight !== null) parts.push(`font-weight="${weight}"`);
   const anchor = svgTextAnchor(attrs.get('text-anchor') ?? attrs.get('text-align'));
@@ -2006,12 +2010,18 @@ function svgTextElement(node, attrs, context) {
   return `<text ${parts.join(' ')}>${renderPlainText(node, context)}</text>`;
 }
 
-function renderSvgElement(node, context) {
+function renderSvgElement(node, context, inheritedFontSize = null) {
   const attrs = resolveAttributes(node, context);
   const name = node.name;
 
   if (name === 'g') {
-    return `<g>${renderSvgChildren(node.children, context)}</g>`;
+    const fontSize = fontSizeValue(
+      attrs.get('size') ?? attrs.get('font-size'),
+      inheritedFontSize
+    );
+    const sizeAttr = fontSize ? ` font-size="${fontSize}"` : '';
+    const children = renderSvgChildren(node.children, context, fontSize);
+    return `<g${svgPaintAttrs(attrs)}${sizeAttr}>${children}</g>`;
   }
 
   if (name === 'title') {
@@ -2075,13 +2085,13 @@ function renderSvgElement(node, context) {
   }
 
   if (name === 'text') {
-    return svgTextElement(node, attrs, context);
+    return svgTextElement(node, attrs, context, inheritedFontSize);
   }
 
   throw new Error(`unsupported svg element: ${name}`);
 }
 
-function renderSvgChildren(children, context) {
+function renderSvgChildren(children, context, inheritedFontSize = null) {
   let html = '';
   for (const child of children) {
     if (child.type === 'text') {
@@ -2090,14 +2100,14 @@ function renderSvgChildren(children, context) {
     }
     if (child.type === 'expr') throw new Error('unexpected expression inside svg');
     if (child.type === 'each') {
-      html += renderEach(child, context, renderSvgChildren);
+      html += renderEach(child, context, (items, scope) => renderSvgChildren(items, scope, inheritedFontSize));
       continue;
     }
     if (child.type === 'if') {
-      html += renderIf(child, context, renderSvgChildren);
+      html += renderIf(child, context, (items, scope) => renderSvgChildren(items, scope, inheritedFontSize));
       continue;
     }
-    html += renderSvgElement(child, context);
+    html += renderSvgElement(child, context, inheritedFontSize);
   }
   return html;
 }
