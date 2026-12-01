@@ -45,6 +45,10 @@ function renderInline(escaped) {
     if (isLocalFilePath(href)) {
       return `<a class="file-link" data-file-href="${href}" title="${href}">${label}</a>`;
     }
+    // ChatGPT sandbox links point at files that were never exported; keep the label but drop the link.
+    if (/^sandbox:/i.test(href)) {
+      return `<span class="file-link is-unavailable" title="${escapeHtml(href)}">${label}</span>`;
+    }
     if (!SAFE_HREF_RE.test(href)) return match;
     return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });

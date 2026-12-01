@@ -1114,6 +1114,15 @@ details[open] > summary.detail-toggle .chevron {
   text-underline-offset: 2px;
 }
 
+/* Sandbox links point at files that were never exported, so they stay plain labels. */
+.markdown .file-link.is-unavailable {
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-underline-offset: 2px;
+  cursor: default;
+}
+
 /* Remote images are not loaded automatically (the CSP only allows same-origin images); render them as a clickable external-link badge instead. */
 .markdown a.image-external {
   display: inline-flex;

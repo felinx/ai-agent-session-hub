@@ -42,6 +42,15 @@ test('renderMarkdown does not turn javascript: links into anchors', () => {
   assert.match(html, /\[坏\]/);
 });
 
+test('renderMarkdown shows sandbox file links as unavailable labels', () => {
+  const html = renderMarkdown('[下载完整 PDF 文档](sandbox:/mnt/data/report.pdf)');
+  assert.match(
+    html,
+    /<span class="file-link is-unavailable" title="sandbox:\/mnt\/data\/report\.pdf">下载完整 PDF 文档<\/span>/
+  );
+  assert.equal(html.includes('[下载完整 PDF 文档]'), false);
+});
+
 test('renderMarkdown does not hang on an incomplete code fence line', () => {
   const html = renderMarkdown('```js extra\n下一行');
   assert.match(html, /```js extra/);
