@@ -204,6 +204,7 @@ const ICON_PATHS = {
   'arrow-left': '<path d="M20 12H4M4 12l5-5M4 12l5 5"/>',
   'arrow-up-down': '<path d="M8 4v16M8 20l-3-3M8 20l3-3M16 20V4M16 4l-3 3M16 4l3 3"/>',
   'arrow-left-right': '<path d="M4 8h16M16 4l4 4-4 4M20 16H4M8 12l-4 4 4 4"/>',
+  'arrow-up-right': '<path d="M7 17 17 7M9 7h8v8"/>',
   'chevron-right': '<path d="m9 5 7 7-7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',

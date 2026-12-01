@@ -586,11 +586,13 @@ test('renderMarkdown resolves extended theme tokens', () => {
 
 test('renderMarkdown renders additional icon names instead of the fallback dot', () => {
   const html = renderMarkdown(
-    '<box><icon name="arrow-down"/><icon name="database"/><icon name="network"/></box>'
+    '<box><icon name="arrow-down"/><icon name="database"/><icon name="network"/>' +
+    '<icon name="arrow-up-right"/></box>'
   );
-  assert.equal((html.match(/<svg/g) ?? []).length, 3);
+  assert.equal((html.match(/<svg/g) ?? []).length, 4);
   assert.equal(html.includes('r="3.5"'), false);
   assert.match(html, /M12 4v16/);
+  assert.match(html, /M7 17 17 7/);
 });
 
 test('renderMarkdown keeps pipes inside table code spans', () => {
