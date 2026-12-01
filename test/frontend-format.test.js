@@ -674,6 +674,16 @@ test('renderMarkdown renders additional icon names instead of the fallback dot',
   assert.match(html, /M7 17 17 7/);
 });
 
+test('renderMarkdown renders dashboard status and file icons', () => {
+  const names = [
+    'alert-triangle', 'files', 'loader', 'minus', 'upload', 'x-circle',
+    'users', 'file-spreadsheet', 'bar-chart-3', 'wifi-off', 'circle-x', 'chevron-left'
+  ];
+  const html = renderMarkdown('<box>' + names.map(name => `<icon name="${name}"/>`).join('') + '</box>');
+  assert.equal((html.match(/<svg/g) ?? []).length, names.length);
+  assert.equal(html.includes('<circle cx="12" cy="12" r="3.5"/>'), false);
+});
+
 test('renderMarkdown keeps pipes inside table code spans', () => {
   const html = renderMarkdown('| a | b |\n|---|---|\n| `x | y` | z |');
   assert.match(html, /<td><code>x \| y<\/code><\/td>/);
