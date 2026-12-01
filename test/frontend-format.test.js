@@ -201,11 +201,19 @@ test('renderMarkdown renders the known component DSL as a safe card', () => {
   assert.match(html, />让 AI 合力，把事情做成。</);
   assert.match(html, />Goal-Driven AI Workspace</);
   assert.match(html, />目标驱动的 AI 工作平台</);
-  assert.match(html, /class="rich-card-spacer" style="height:12px"/);
+  assert.match(html, /class="rich-card-spacer" style="flex:1 1 0;height:0;min-height:12px"/);
   assert.equal(html.includes('{#each'), false);
   assert.equal(html.includes('<box'), false);
   assert.equal(html.includes('raw-markup'), false);
   assert.match(html, /<p>后面的说明<\/p>/);
+});
+
+test('renderMarkdown lets spacers grow along the container direction', () => {
+  const html = renderMarkdown(
+    '<row><text>A</text><spacer/><text>B</text></row>\n<column><spacer min-size="2"/><text>C</text></column>'
+  );
+  assert.match(html, /class="rich-card-spacer" style="flex:1 1 0;width:0;min-width:4px"/);
+  assert.match(html, /class="rich-card-spacer" style="flex:1 1 0;height:0;min-height:8px"/);
 });
 
 test('renderMarkdown ignores unsafe card attributes and escapes card text', () => {

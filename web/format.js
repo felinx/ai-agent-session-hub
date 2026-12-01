@@ -1588,7 +1588,8 @@ function renderCardContainer(node, context, root) {
     styles.push(`grid-column:span ${Math.min(6, span)}`);
   }
 
-  const children = renderCardChildren(node.children, scope);
+  const direction = isRow ? 'row' : 'column';
+  const children = renderCardChildren(node.children, { ...scope, direction });
   const cls = root ? 'rich-card' : 'rich-box';
   return `<div class="${cls}" style="${styleString(styles)}">${children}</div>`;
 }
@@ -1646,8 +1647,12 @@ function renderCardCaption(node, context) {
 
 function renderCardSpacer(node, context) {
   const attrs = resolveAttributes(node, context);
-  const height = spacingValue(attrs.get('min-size') ?? attrs.get('size')) ?? '4px';
-  return `<div class="rich-card-spacer" style="height:${height}"></div>`;
+  const minSize = spacingValue(attrs.get('min-size') ?? attrs.get('size')) ?? '4px';
+  const flex = 'flex:1 1 0';
+  if (context.direction === 'row') {
+    return `<div class="rich-card-spacer" style="${flex};width:0;min-width:${minSize}"></div>`;
+  }
+  return `<div class="rich-card-spacer" style="${flex};height:0;min-height:${minSize}"></div>`;
 }
 
 function renderCardDivider(node, context) {
