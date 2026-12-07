@@ -1,4 +1,5 @@
 import { renderMarkdown, formatMaybeJson } from './format.js';
+import { widgetFromToolCall } from './widget.js';
 import { groupSessionsByProject } from './group.js';
 import { messagePlainText, toolResultPlainText } from './copy.js';
 import { t, resolveLanguage } from './i18n.js';
@@ -601,6 +602,14 @@ function renderToolResult(result) {
   return markdownBlock(result.output ?? '', 'tool-output');
 }
 
+// WorkBuddy widget calls carry a finished SVG document; show the picture, not its source.
+function renderMessageWidget(widget) {
+  const figure = el('figure', { class: 'message-widget' });
+  if (widget.title) figure.append(el('figcaption', { text: widget.title }));
+  figure.append(markdownBlock(widget.svg, 'widget-visual'));
+  return figure;
+}
+
 function messageLabels() {
   return {
     toolCall: name => tr('message.toolCall', { name: name ?? 'unknown' }),
@@ -623,7 +632,14 @@ function renderMessage(message) {
   if (message.text) {
     body.append(markdownBlock(message.text, 'message-text'));
   }
+  const widgetCalls = new Set();
   for (const call of message.toolCalls ?? []) {
+    const widget = widgetFromToolCall(call);
+    if (widget) {
+      if (call.id) widgetCalls.add(call.id);
+      body.append(renderMessageWidget(widget));
+      continue;
+    }
     body.append(detailsBlock(
       tr('message.toolCall', { name: call.name ?? 'unknown' }),
       el('pre', { class: 'tool', text: jsonText(call.input) }),
@@ -631,6 +647,8 @@ function renderMessage(message) {
     ));
   }
   for (const result of message.toolResults ?? []) {
+    // The widget result only echoes the SVG already shown above the fold.
+    if (!result.isError && widgetCalls.has(result.callId)) continue;
     body.append(detailsBlock(
       `${tr('message.toolResult')}${result.isError ? tr('message.errorSuffix') : ''}`,
       renderToolResult(result),
