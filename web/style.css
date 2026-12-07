@@ -684,6 +684,16 @@ details[open] > summary.detail-toggle .chevron {
   overflow-wrap: anywhere;
 }
 
+.message-widget {
+  margin: 10px 0;
+}
+
+.message-widget figcaption {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .markdown { overflow-wrap: anywhere; }
 
 .markdown img.message-image {
@@ -868,6 +878,23 @@ details[open] > summary.detail-toggle .chevron {
   flex: 0 0 auto;
   max-width: 100%;
 }
+
+/* Widget SVGs are authored against a host stylesheet; mirror its documented helper classes. */
+.markdown .rich-card-svg .t { fill: var(--text); font-size: 14px; }
+.markdown .rich-card-svg .ts { fill: var(--muted); font-size: 12px; }
+.markdown .rich-card-svg .th { fill: var(--text); font-size: 14px; font-weight: 500; }
+.markdown .rich-card-svg .box { fill: #f8fafc; stroke: var(--border); }
+.markdown .rich-card-svg .arr { fill: none; stroke: #5f5e5a; stroke-width: 1.5; }
+.markdown .rich-card-svg .leader { fill: none; stroke: #b4b2a9; stroke-width: 0.5; stroke-dasharray: 3 3; }
+.markdown .rich-card-svg .c-purple { fill: #eeedfe; stroke: #534ab7; }
+.markdown .rich-card-svg .c-teal { fill: #e1f5ee; stroke: #0f6e56; }
+.markdown .rich-card-svg .c-coral { fill: #faece7; stroke: #993c1d; }
+.markdown .rich-card-svg .c-pink { fill: #fbeaf0; stroke: #993556; }
+.markdown .rich-card-svg .c-gray { fill: #f1efe8; stroke: #5f5e5a; }
+.markdown .rich-card-svg .c-blue { fill: #e6f1fb; stroke: #185fa5; }
+.markdown .rich-card-svg .c-green { fill: #eaf3de; stroke: #3b6d11; }
+.markdown .rich-card-svg .c-amber { fill: #faeeda; stroke: #854f0b; }
+.markdown .rich-card-svg .c-red { fill: #fcebeb; stroke: #a32d2d; }
 
 .markdown .rich-card-spacer {
   flex: 1 1 0;

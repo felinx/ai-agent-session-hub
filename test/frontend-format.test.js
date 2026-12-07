@@ -689,3 +689,46 @@ test('renderMarkdown keeps pipes inside table code spans', () => {
   assert.match(html, /<td><code>x \| y<\/code><\/td>/);
   assert.match(html, /<td>z<\/td>/);
 });
+
+test('renderMarkdown renders a standalone widget svg with markers and classes', () => {
+  const input = [
+    '<svg viewBox="0 0 680 396" width="100%" role="img" xmlns="http://www.w3.org/2000/svg">',
+    '<title>四步链路</title>',
+    '<desc>关闭开关后写入黑名单</desc>',
+    '<defs>',
+    '<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
+    '<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5"/>',
+    '</marker>',
+    '</defs>',
+    '<g class="c-blue"><rect x="140" y="30" width="400" height="56" rx="8" stroke-width="0.5"/></g>',
+    '<text class="th" x="340" y="52" text-anchor="middle" dominant-baseline="central">关闭开关</text>',
+    '<text class="ts" x="340" y="70">Settings</text>',
+    '<line class="arr" x1="340" y1="86" x2="340" y2="118" marker-end="url(#arrow)"/>',
+    '</svg>'
+  ].join('\n');
+
+  const html = renderMarkdown(input);
+  assert.equal(html.includes('raw-markup'), false);
+  assert.match(html, /<svg class="rich-card-svg" viewBox="0 0 680 396"/);
+  assert.match(html, /<title>四步链路<\/title>/);
+  assert.match(html, /<desc>关闭开关后写入黑名单<\/desc>/);
+  assert.match(html, /<marker id="arrow"/);
+  assert.match(html, /stroke="context-stroke"/);
+  assert.match(html, /class="c-blue"/);
+  assert.match(html, /class="th"/);
+  assert.match(html, /class="arr"/);
+  assert.match(html, /marker-end="url\(#arrow\)"/);
+});
+
+test('renderMarkdown drops unknown widget classes and unsafe marker references', () => {
+  const html = renderMarkdown(
+    '<svg viewBox="0 0 10 10">' +
+    '<g class="evil c-gray"><rect x="0" y="0" width="5" height="5"/></g>' +
+    '<line x1="0" y1="0" x2="5" y2="5" stroke="#000" marker-end="url(https://evil.example/x)"/>' +
+    '</svg>'
+  );
+  assert.equal(html.includes('raw-markup'), false);
+  assert.equal(html.includes('evil'), false);
+  assert.match(html, /class="c-gray"/);
+  assert.equal(html.includes('marker-end'), false);
+});

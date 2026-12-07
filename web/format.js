@@ -162,6 +162,14 @@ const VIEWBOX_RE = /^-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\
 const PATH_DATA_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/;
 const POINTS_RE = /^-?\d+(?:\.\d+)?(?:[,\s]+-?\d+(?:\.\d+)?)+$/;
 const DASH_ARRAY_RE = /^[0-9.,\s]+$/;
+// Widget SVGs rely on the host stylesheet: only its documented helper classes are kept.
+const SVG_WIDGET_CLASSES = new Set(['t', 'ts', 'th', 'box', 'node', 'arr', 'leader']);
+const SVG_WIDGET_RAMPS = new Set([
+  'purple', 'teal', 'coral', 'pink', 'gray', 'blue', 'green', 'amber', 'red'
+]);
+const SVG_MARKER_REF_RE = /^url\(#([A-Za-z][\w-]*)\)$/;
+const SVG_ID_RE = /^[A-Za-z][\w-]*$/;
+const SVG_ORIENT_RE = /^(?:auto|auto-start-reverse|-?\d+(?:\.\d+)?)$/;
 const DOMINANT_BASELINES = new Set([
   'auto', 'middle', 'central', 'hanging', 'text-top', 'text-bottom',
   'alphabetic', 'ideographic', 'mathematical'
@@ -1410,7 +1418,7 @@ function asColor(value) {
   if (typeof value !== 'string') return null;
   const text = value.trim();
   if (HEX_COLOR_RE.test(text)) return text;
-  if (/^(?:none|transparent|currentcolor)$/i.test(text)) return text;
+  if (/^(?:none|transparent|currentcolor|context-stroke|context-fill)$/i.test(text)) return text;
   return null;
 }
 
@@ -2073,6 +2081,27 @@ function renderCardListItem(node, context) {
 }
 
 
+function svgWidgetClassAttr(attrs) {
+  const raw = attrs.get('class');
+  if (typeof raw !== 'string') return '';
+  const kept = raw.split(/\s+/).filter(name =>
+    SVG_WIDGET_CLASSES.has(name) ||
+    (name.startsWith('c-') && SVG_WIDGET_RAMPS.has(name.slice(2)))
+  );
+  return kept.length ? ` class="${kept.join(' ')}"` : '';
+}
+
+function svgMarkerAttrs(attrs) {
+  let out = '';
+  for (const name of ['marker-start', 'marker-mid', 'marker-end']) {
+    const value = attrs.get(name);
+    if (typeof value !== 'string') continue;
+    const match = SVG_MARKER_REF_RE.exec(value.trim());
+    if (match) out += ` ${name}="url(#${escapeHtml(match[1])})"`;
+  }
+  return out;
+}
+
 function svgPaintAttrs(attrs) {
   const parts = [];
   const fill = asColor(attrs.get('fill'));
@@ -2107,6 +2136,8 @@ function svgTextElement(node, attrs, context, inheritedFontSize = null) {
   const y = asNumber(attrs.get('y'));
   if (x === null || y === null) throw new Error('invalid svg text');
   const parts = [`x="${x}"`, `y="${y}"`];
+  const widgetClass = svgWidgetClassAttr(attrs);
+  if (widgetClass) parts.push(widgetClass.trim());
   const fill = asColor(attrs.get('fill'));
   if (fill) parts.push(`fill="${fill}"`);
   const fontSize = fontSizeValue(
@@ -2134,11 +2165,40 @@ function renderSvgElement(node, context, inheritedFontSize = null) {
     );
     const sizeAttr = fontSize ? ` font-size="${fontSize}"` : '';
     const children = renderSvgChildren(node.children, context, fontSize);
-    return `<g${svgPaintAttrs(attrs)}${sizeAttr}>${children}</g>`;
+    return `<g${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}${sizeAttr}>${children}</g>`;
   }
 
   if (name === 'title') {
     return `<title>${renderPlainText(node, context)}</title>`;
+  }
+
+  if (name === 'desc') {
+    return `<desc>${renderPlainText(node, context)}</desc>`;
+  }
+
+  if (name === 'defs') {
+    return `<defs>${renderSvgChildren(node.children, context, inheritedFontSize)}</defs>`;
+  }
+
+  if (name === 'marker') {
+    const id = attrs.get('id');
+    if (typeof id !== 'string' || !SVG_ID_RE.test(id)) throw new Error('invalid marker id');
+    const parts = [`id="${id}"`];
+    const viewBox = attrs.get('view-box');
+    if (typeof viewBox === 'string' && VIEWBOX_RE.test(viewBox.trim())) {
+      parts.push(`viewBox="${viewBox.trim()}"`);
+    }
+    const numeric = { 'ref-x': 'refX', 'ref-y': 'refY', 'marker-width': 'markerWidth', 'marker-height': 'markerHeight' };
+    for (const [attr, svgName] of Object.entries(numeric)) {
+      const value = asNumber(attrs.get(attr));
+      if (value !== null && value >= 0) parts.push(`${svgName}="${value}"`);
+    }
+    const orient = attrs.get('orient');
+    if (typeof orient === 'string' && SVG_ORIENT_RE.test(orient.trim())) {
+      parts.push(`orient="${orient.trim()}"`);
+    }
+    const children = renderSvgChildren(node.children, context, inheritedFontSize);
+    return `<marker ${parts.join(' ')}>${children}</marker>`;
   }
 
   if (name === 'circle') {
@@ -2146,7 +2206,7 @@ function renderSvgElement(node, context, inheritedFontSize = null) {
     const cy = asNumber(attrs.get('cy'));
     const r = asNumber(attrs.get('r'));
     if (cx === null || cy === null || r === null || r < 0) throw new Error('invalid circle');
-    return `<circle cx="${cx}" cy="${cy}" r="${r}"${svgPaintAttrs(attrs)}/>`;
+    return `<circle cx="${cx}" cy="${cy}" r="${r}"${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}/>`;
   }
 
   if (name === 'ellipse') {
@@ -2157,7 +2217,7 @@ function renderSvgElement(node, context, inheritedFontSize = null) {
     if (cx === null || cy === null || rx === null || ry === null || rx < 0 || ry < 0) {
       throw new Error('invalid ellipse');
     }
-    return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${svgPaintAttrs(attrs)}/>`;
+    return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}/>`;
   }
 
   if (name === 'rect') {
@@ -2173,7 +2233,7 @@ function renderSvgElement(node, context, inheritedFontSize = null) {
     const rounded = radius !== null && radius >= 0
       ? ` rx="${radius}"${radiusY !== null && radiusY >= 0 ? ` ry="${radiusY}"` : ''}`
       : '';
-    return `<rect x="${x}" y="${y}" width="${width}" height="${height}"${rounded}${svgPaintAttrs(attrs)}/>`;
+    return `<rect x="${x}" y="${y}" width="${width}" height="${height}"${rounded}${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}/>`;
   }
 
   if (name === 'line') {
@@ -2182,19 +2242,19 @@ function renderSvgElement(node, context, inheritedFontSize = null) {
     const x2 = asNumber(attrs.get('x2'));
     const y2 = asNumber(attrs.get('y2'));
     if (x1 === null || y1 === null || x2 === null || y2 === null) throw new Error('invalid line');
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"${svgPaintAttrs(attrs)}/>`;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}${svgMarkerAttrs(attrs)}/>`;
   }
 
   if (name === 'polyline' || name === 'polygon') {
     const points = typeof attrs.get('points') === 'string' ? attrs.get('points').trim() : '';
     if (!POINTS_RE.test(points)) throw new Error('invalid points');
-    return `<${name} points="${escapeHtml(points)}"${svgPaintAttrs(attrs)}/>`;
+    return `<${name} points="${escapeHtml(points)}"${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}${svgMarkerAttrs(attrs)}/>`;
   }
 
   if (name === 'path') {
     const data = typeof attrs.get('d') === 'string' ? attrs.get('d').trim() : '';
     if (!data || !PATH_DATA_RE.test(data)) throw new Error('invalid path');
-    return `<path d="${escapeHtml(data)}"${svgPaintAttrs(attrs)}/>`;
+    return `<path d="${escapeHtml(data)}"${svgWidgetClassAttr(attrs)}${svgPaintAttrs(attrs)}${svgMarkerAttrs(attrs)}/>`;
   }
 
   if (name === 'text') {
