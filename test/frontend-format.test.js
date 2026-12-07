@@ -732,3 +732,12 @@ test('renderMarkdown drops unknown widget classes and unsafe marker references',
   assert.match(html, /class="c-gray"/);
   assert.equal(html.includes('marker-end'), false);
 });
+
+test('renderMarkdown keeps inline text elements inside a title', () => {
+  const html = renderMarkdown(
+    '<box><title size="3xl">hikick<text color="#16867e" inline={true}>.</text></title></box>'
+  );
+  assert.equal(html.includes('raw-markup'), false);
+  assert.match(html, /<div class="rich-card-title"/);
+  assert.match(html, />hikick<span style="color:#16867e">\.<\/span></);
+});

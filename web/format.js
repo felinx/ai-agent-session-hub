@@ -1544,13 +1544,38 @@ function renderPlainText(node, context) {
 }
 
 function renderInlineContent(node, context) {
-  let source = '';
+  if (!node.children.some(child => child.type === 'tag')) {
+    let source = '';
+    for (const child of node.children) {
+      if (child.type === 'text') source += child.value;
+      else if (child.type === 'expr') source += expressionText(child, context);
+      else throw new Error('unexpected nested element');
+    }
+    return renderInline(escapeHtml(source.trim()));
+  }
+
+  // Mixed content keeps each text run independently formatted; spans carry their own colour.
+  let html = '';
   for (const child of node.children) {
-    if (child.type === 'text') source += child.value;
-    else if (child.type === 'expr') source += expressionText(child, context);
+    if (child.type === 'text') html += renderInline(escapeHtml(child.value));
+    else if (child.type === 'expr') html += renderInline(escapeHtml(expressionText(child, context)));
+    else if (child.type === 'tag' && child.name === 'text') html += renderInlineSpan(child, context);
     else throw new Error('unexpected nested element');
   }
-  return renderInline(escapeHtml(source.trim()));
+  return html.trim();
+}
+
+function renderInlineSpan(node, context) {
+  const attrs = resolveAttributes(node, context);
+  const styles = [];
+  const color = resolveColor(attrs.get('color'), context.theme ?? 'light');
+  if (color) styles.push(`color:${color}`);
+  const size = fontSizeValue(attrs.get('size'), null);
+  if (size) styles.push(`font-size:${size}`);
+  const weight = weightValue(attrs.get('weight'), null);
+  if (weight !== null) styles.push(`font-weight:${weight}`);
+  const content = renderInlineContent(node, context);
+  return `<span${styles.length ? ` style="${styleString(styles)}"` : ''}>${content}</span>`;
 }
 
 function renderEach(node, context, renderChildren) {
