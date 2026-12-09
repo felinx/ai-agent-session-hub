@@ -38,7 +38,7 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 | --- | --- | --- |
 | Claude Code | `~/.claude/projects/<项目>/<uuid>.jsonl` | 只取顶层 UUID 会话文件；忽略 `agent-*.jsonl` 子代理记录；标题优先读 `custom-title.json` |
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`、`~/.codex/archived_sessions/*.jsonl` | 排除 `parent_thread_id` / `forked_from_id` / `agent_path` 的子代理与 fork，以及 `thread_source: onboarding_checklist` 的引导辅助会话；标题取 `session_index.jsonl` 的 `thread_name` |
-| DeepSeek Harness（dsh） | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd 压缩的 v4 事件流 |
+| DeepSeek Harness（dsh） | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd 压缩的 v4 事件流；与 Codex fork 一致，跳过子代理会话（`origin: subagent` 或带 `parentSession` 链接） |
 | WorkBuddy | `~/.workbuddy/projects/<项目>/<uuid>.jsonl` | 逐行流式解析；按 `providerData.messageId` 聚合 reasoning、工具调用与结果；移除 `<system-reminder>` / `<user_query>` 包装；标题取 `ai-title`，缺失时回退首条用户消息；cwd 取自记录字段，不依赖目录名；形如 `2026-10-02-11-25-23` 的系统生成目录在侧边栏统一归入虚拟项目 `workbuddy-default`，会话详情仍显示原始路径 |
 | ChatGPT Desktop | `~/Library/Caches/Codex/Default/Cache/Cache_Data`（macOS） | 从桌面端的 Chromium HTTP 缓存里恢复最近打开过的云端会话。详情页与更早分页会合并去重；标题与消息时间取自 API 响应。导入一次后即使缓存条目被淘汰，本地副本仍会保留；详情页会标注内容来自缓存且可能不完整 |
 
