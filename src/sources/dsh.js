@@ -1,6 +1,6 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { zstdDecompressSync } from 'node:zlib';
+import { createZstdDecompress, zstdDecompressSync } from 'node:zlib';
 import {
   textFromContent, stripBridgeContext, isSyntheticUserText, deriveTitle, toEpochMs
 } from '../normalize.js';
@@ -9,9 +9,68 @@ import { isSettled } from '../turns.js';
 const SESSION_FILE = 'session.v4.jsonl.zstd';
 const LARK_DIR_RE = /^lark-(oc_[A-Za-z0-9]+)/;
 const VISIBLE_USER_KINDS = new Set(['user', 'agent-message']);
+const HEADER_BYTES = 65536;
+const HEADER_CHAR_LIMIT = 1_000_000;
+const HEADER_TIMEOUT_MS = 500;
 
 function isMissing(err) {
   return err?.code === 'ENOENT' || err?.code === 'ENOTDIR';
+}
+
+// The session header is the first line of the zstd stream. Decompress just enough of it to
+// read that line; decoding the whole file on every scan would be far too expensive.
+function firstDecompressedLine(input) {
+  return new Promise(resolve => {
+    const stream = createZstdDecompress();
+    let text = '';
+    let done = false;
+    let timer = null;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      stream.destroy();
+      resolve(value);
+    };
+    timer = setTimeout(() => finish(null), HEADER_TIMEOUT_MS);
+    timer.unref?.();
+    stream.on('data', chunk => {
+      text += chunk.toString('utf8');
+      const newline = text.indexOf('\n');
+      if (newline !== -1) finish(text.slice(0, newline));
+      else if (text.length > HEADER_CHAR_LIMIT) finish(text.slice(0, HEADER_CHAR_LIMIT));
+    });
+    stream.on('error', () => finish(null));
+    stream.on('end', () => finish(text || null));
+    stream.end(input);
+  });
+}
+
+async function isSubagentSession(sourcePath) {
+  let handle;
+  try {
+    handle = await open(sourcePath, 'r');
+  } catch (err) {
+    if (isMissing(err)) return false;
+    throw err;
+  }
+  let line;
+  try {
+    const buffer = Buffer.alloc(HEADER_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, HEADER_BYTES, 0);
+    line = await firstDecompressedLine(buffer.subarray(0, bytesRead));
+  } finally {
+    await handle.close();
+  }
+  if (!line) return false; // Unreadable headers stay visible so the parse warning still fires.
+  let header;
+  try {
+    header = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  return header?.type === 'session' &&
+    (header.origin === 'subagent' || typeof header.parentSession === 'string');
 }
 
 export async function discoverDsh(config) {
@@ -48,6 +107,9 @@ export async function discoverDsh(config) {
         if (isMissing(err)) continue;
         throw err;
       }
+
+      // Subagent sessions are derived transcripts of a parent session, like Codex forks.
+      if (await isSubagentSession(sourcePath)) continue;
 
       discovered.push({
         agent: 'dsh',

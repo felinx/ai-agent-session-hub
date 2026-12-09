@@ -165,3 +165,20 @@ test('EOF with an unresolved tool call after the settle window is interrupted', 
   assert.equal(stale.turns.length, 1);
   assert.equal(stale.turns[0].status, 'interrupted');
 });
+
+test('discoverDsh skips subagent sessions', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'session-hub-dsh-'));
+  writeSession(root, 'slug', 'session-main', [
+    { type: 'session', version: 4, id: 'session-main', createdAt: 1, cwd: '/tmp/dsh' }
+  ]);
+  writeSession(root, 'slug', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [
+    {
+      type: 'session', version: 4, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      createdAt: 2, cwd: '/tmp/dsh', parentSession: 'session-main',
+      origin: 'subagent', delegationDepth: 1
+    }
+  ]);
+
+  const files = await discoverDsh({ roots: { dsh: root } });
+  assert.deepEqual(files.map(file => file.nativeId), ['session-main']);
+});
