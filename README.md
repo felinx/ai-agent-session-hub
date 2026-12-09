@@ -36,9 +36,9 @@ Each source is read where its agent writes it; nothing else is required.
 
 | Agent | Where sessions live | What is parsed |
 | --- | --- | --- |
-| Claude Code | `~/.claude/projects/<project>/<uuid>.jsonl` | Only top-level UUID session files; `agent-*.jsonl` subagent records are ignored; title prefers `custom-title.json` |
-| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, `~/.codex/archived_sessions/*.jsonl` | Subagents and forks (`parent_thread_id` / `forked_from_id` / `agent_path`) and `thread_source: onboarding_checklist` sessions are excluded; title comes from `thread_name` in `session_index.jsonl` |
-| DeepSeek Harness (dsh) | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd-compressed v4 event stream; subagent sessions (`origin: subagent` or a `parentSession` link) are skipped, matching Codex forks |
+| Claude Code | `~/.claude/projects/<project>/<uuid>.jsonl` | Top-level UUID session files plus `agent-*.jsonl` subagent transcripts under `<uuid>/subagents/`; subagents keep their parent link and use the meta `description` as the title; top-level titles prefer `custom-title.json` |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, `~/.codex/archived_sessions/*.jsonl` | Subagent and forked rollouts stay indexed and keep their parent link (`parent_thread_id` / `forked_from_id`); `thread_source: onboarding_checklist` sessions are excluded; title comes from `thread_name` in `session_index.jsonl` |
+| DeepSeek Harness (dsh) | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd-compressed v4 event stream; subagent sessions stay indexed and keep their `parentSession` link, using the `subagent/descriptor` label as the title |
 | WorkBuddy | `~/.workbuddy/projects/<project>/<uuid>.jsonl` | Streamed line by line; reasoning, tool calls, and results are grouped by `providerData.messageId`; `<system-reminder>` / `<user_query>` wrappers are removed; title comes from `ai-title`, falling back to the first user message; cwd comes from record fields rather than the directory name; system-generated directories such as `2026-10-02-11-25-23` are grouped under the virtual `workbuddy-default` project, while session details still show the original path |
 | ChatGPT Desktop | `~/Library/Caches/Codex/Default/Cache/Cache_Data` (macOS) | Reads recent cloud conversations out of the desktop app's Chromium HTTP cache. Detail and older-page responses are merged and deduplicated; the title and message times come from the API payload. Imported once, then kept in the local copy even after the cache evicts the entry; the detail view marks content as cached and possibly incomplete |
 
@@ -128,8 +128,8 @@ Every changed session produces one line in `~/.session-hub/logs/hub-YYYY-MM-DD.l
 ## Features
 
 - Filter by agent and last-updated time
-- The sidebar shows two collapsible sections, **Projects** and **Recent**. Projects are grouped by working directory (groups and sessions sorted by most recent update); Recent lists all sessions in reverse chronological order. Each session shows only its title, agent, and time
-- All projects start collapsed. The open/closed state of the **Projects** and **Recent** sections and of each project is stored in browser localStorage, so it survives reloads and future visits
+- The sidebar shows two collapsible sections, **Projects** and **Recent**. Projects are grouped by working directory (groups and sessions sorted by most recent update); Recent lists all sessions in reverse chronological order. Each session shows only its title, agent, and time. Sessions spawned by another session (subagents and forks) are nested under their parent; every parent row has a chevron toggle and starts collapsed
+- All projects and session trees start collapsed. The open/closed state of the **Projects** and **Recent** sections, of each project, and of each expanded parent is stored in browser localStorage, so it survives reloads and future visits
 - Sessions with 0 messages and temporary sessions whose cwd is under `/tmp` or `/private/tmp` (including subdirectories) are hidden by default; pass `includeHidden=1` to the API to see them
 - A **Settings** page at the bottom of the sidebar lets you toggle empty and temporary sessions independently, enable or disable each agent, switch the interface language, and inspect the local database and source directories. Disabling an agent stops syncing and removes its local copy; re-enabling it reads the source files again
 - A **Status** page next to Settings summarises every agent: session and message counts, the latest sync time, and for the newest session its internal id and a one-line summary of the latest message. Clicking it opens that session

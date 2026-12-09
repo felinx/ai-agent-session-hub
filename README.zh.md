@@ -36,9 +36,9 @@ Agent Session Hub 直接读取这些会话文件，解析成统一结构，再�
 
 | Agent | 会话位置 | 解析内容 |
 | --- | --- | --- |
-| Claude Code | `~/.claude/projects/<项目>/<uuid>.jsonl` | 只取顶层 UUID 会话文件；忽略 `agent-*.jsonl` 子代理记录；标题优先读 `custom-title.json` |
-| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`、`~/.codex/archived_sessions/*.jsonl` | 排除 `parent_thread_id` / `forked_from_id` / `agent_path` 的子代理与 fork，以及 `thread_source: onboarding_checklist` 的引导辅助会话；标题取 `session_index.jsonl` 的 `thread_name` |
-| DeepSeek Harness（dsh） | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd 压缩的 v4 事件流；与 Codex fork 一致，跳过子代理会话（`origin: subagent` 或带 `parentSession` 链接） |
+| Claude Code | `~/.claude/projects/<项目>/<uuid>.jsonl` | 顶层 UUID 会话文件，以及 `<uuid>/subagents/` 下的 `agent-*.jsonl` 子代理记录；子代理保留父子关系，标题取 meta 里的 `description`；顶层标题优先读 `custom-title.json` |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`、`~/.codex/archived_sessions/*.jsonl` | 子代理与 fork 的 rollout 也会收录并保留父子关系（`parent_thread_id` / `forked_from_id`）；`thread_source: onboarding_checklist` 的引导辅助会话仍然排除；标题取 `session_index.jsonl` 的 `thread_name` |
+| DeepSeek Harness（dsh） | `~/.dsh/sessions/<slug>/<sessionDir>/session.v4.jsonl.zstd` | zstd 压缩的 v4 事件流；子代理会话也会收录并保留 `parentSession` 父子关系，标题取 `subagent/descriptor` 的 label |
 | WorkBuddy | `~/.workbuddy/projects/<项目>/<uuid>.jsonl` | 逐行流式解析；按 `providerData.messageId` 聚合 reasoning、工具调用与结果；移除 `<system-reminder>` / `<user_query>` 包装；标题取 `ai-title`，缺失时回退首条用户消息；cwd 取自记录字段，不依赖目录名；形如 `2026-10-02-11-25-23` 的系统生成目录在侧边栏统一归入虚拟项目 `workbuddy-default`，会话详情仍显示原始路径 |
 | ChatGPT Desktop | `~/Library/Caches/Codex/Default/Cache/Cache_Data`（macOS） | 从桌面端的 Chromium HTTP 缓存里恢复最近打开过的云端会话。详情页与更早分页会合并去重；标题与消息时间取自 API 响应。导入一次后即使缓存条目被淘汰，本地副本仍会保留；详情页会标注内容来自缓存且可能不完整 |
 
@@ -128,8 +128,8 @@ node bin/session-hub.js doctor    # 检查 Node、本地副本、日志、来源
 ## 功能
 
 - 按 Agent / 更新时间筛选
-- 侧边栏同时展示「项目」与「最近」两个可折叠区块：项目按工作目录分组（组间与组内均按最近更新倒序），最近为全部会话倒序；每个会话只显示标题、Agent 与时间
-- 项目默认全部收起；「项目」「最近」区块与每个项目的展开/收起状态保存在浏览器 localStorage，刷新页面或下次打开时保持
+- 侧边栏同时展示「项目」与「最近」两个可折叠区块：项目按工作目录分组（组间与组内均按最近更新倒序），最近为全部会话倒序；每个会话只显示标题、Agent 与时间。由另一个会话派生的子会话（子代理与 fork）嵌在父会话之下，父会话行带展开/收起按钮，默认折叠
+- 项目与子会话树默认全部收起；「项目」「最近」区块、每个项目以及每个展开的父会话的状态保存在浏览器 localStorage，刷新页面或下次打开时保持
 - 默认隐藏 0 条消息的空会话，以及 cwd 位于 `/tmp`、`/private/tmp`（含子目录）的临时会话；API 加 `includeHidden=1` 可查看
 - 侧边栏底部「设置」页：可分别开关空会话与临时目录会话、启用/停用各个 Agent、切换界面语言、查看本地数据库与各来源目录；停用 Agent 后会停止同步并移除其本地副本，重新启用会再次读取源文件
 - 设置旁的「状态」页按 Agent 汇总会话数、消息数、最近同步时间，并展示最近一条会话的内部 ID 与最新消息的单行摘要；点击即可打开该会话
