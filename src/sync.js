@@ -26,8 +26,15 @@ const SOURCES = [
 
 function getSessionMeta(db, sourcePath) {
   return db.prepare(
-    'SELECT key, title, chat_id AS chatId FROM sessions WHERE source_path = ?'
+    'SELECT key, title, chat_id AS chatId, parent_key AS parentKey FROM sessions WHERE source_path = ?'
   ).get(sourcePath) ?? null;
+}
+
+function parentKeyFor(agent, nativeId, parentNativeId) {
+  if (typeof parentNativeId !== 'string' || !parentNativeId) return null;
+  // A session that names itself as its parent would form a cycle in the sidebar tree.
+  if (parentNativeId === nativeId) return null;
+  return `${agent}:${parentNativeId}`;
 }
 
 function resetLegacyNormalizedWorkbuddySessions(db) {
@@ -94,9 +101,13 @@ export async function syncOnce(db, config, opts = {}) {
       const existing = getSessionMeta(db, file.sourcePath);
       const chatKey = existing?.key ?? `${file.agent}:${file.nativeId}`;
       const desiredChatId = chatMap.get(chatKey) ?? file.chatHint ?? null;
+      const desiredParentKey = parentKeyFor(
+        file.agent, file.nativeId, file.parentNativeId ?? null
+      );
       const metadataStale = !existing ||
         (file.titleHint !== undefined && file.titleHint !== existing.title) ||
-        desiredChatId !== existing.chatId;
+        desiredChatId !== existing.chatId ||
+        desiredParentKey !== existing.parentKey;
 
       const state = getSyncMeta(db, file.sourcePath);
       const contentChanged = !state ||
@@ -140,6 +151,9 @@ export async function syncOnce(db, config, opts = {}) {
         title: parsed.title || '',
         cwd: parsed.cwd ?? null,
         chatId: chatMap.get(key) ?? file.chatHint ?? null,
+        parentKey: parentKeyFor(
+          file.agent, parsed.nativeId, parsed.parentNativeId ?? file.parentNativeId ?? null
+        ),
         createdAt: parsed.createdAt ?? null,
         updatedAt: Math.floor(parsed.updatedAt ?? file.mtimeMs),
         sourcePath: file.sourcePath,

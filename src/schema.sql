@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   title        TEXT NOT NULL,
   cwd          TEXT,
   chat_id      TEXT,
+  parent_key   TEXT,
   created_at   INTEGER,
   updated_at   INTEGER NOT NULL,
   source_path  TEXT NOT NULL UNIQUE,

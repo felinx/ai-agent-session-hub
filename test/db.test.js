@@ -106,6 +106,31 @@ test('rewriting the same key with a different path clears sync_state for the old
   db.close();
 });
 
+test('initSchema adds the parent link column to databases created before it existed', () => {
+  const db = openDb(':memory:');
+  db.exec(`
+    CREATE TABLE sessions (
+      key          TEXT PRIMARY KEY,
+      agent        TEXT NOT NULL,
+      native_id    TEXT NOT NULL,
+      title        TEXT NOT NULL,
+      cwd          TEXT,
+      chat_id      TEXT,
+      created_at   INTEGER,
+      updated_at   INTEGER NOT NULL,
+      source_path  TEXT NOT NULL UNIQUE,
+      archived     INTEGER NOT NULL DEFAULT 0,
+      message_count INTEGER NOT NULL DEFAULT 0,
+      tokens       INTEGER,
+      extra_json   TEXT
+    )
+  `);
+  initSchema(db);
+  const columns = db.prepare('PRAGMA table_info(sessions)').all().map(column => column.name);
+  assert.ok(columns.includes('parent_key'));
+  db.close();
+});
+
 test('custom database path leaves existing directory permissions unchanged and creates the database file with mode 0600', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'session-hub-perm-'));
   const dir = path.join(root, 'nested');

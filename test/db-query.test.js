@@ -52,8 +52,26 @@ test('listSessions filters, sorts, and applies limit', () => {
   db.close();
 });
 
-test('getSession assembles messages, tools, and the archived boolean', () => {
-  const db = freshDb();
+test('parentKey round-trips through listSessions and getSession', () => {
+  const db = openDb(':memory:');
+  initSchema(db);
+  replaceSession(db, session('dsh:p', 'dsh', 'p', null, '/p1', 300), [
+    { role: 'user', text: '父会话' }
+  ], { mtimeMs: 300, size: 1 });
+  replaceSession(db, {
+    ...session('dsh:c', 'dsh', 'c', null, '/p1', 200), parentKey: 'dsh:p'
+  }, [
+    { role: 'user', text: '子会话' }
+  ], { mtimeMs: 200, size: 1 });
+
+  const rows = listSessions(db, {});
+  assert.equal(rows.find(row => row.key === 'dsh:c').parentKey, 'dsh:p');
+  assert.equal(rows.find(row => row.key === 'dsh:p').parentKey, null);
+  assert.equal(getSession(db, 'dsh:c').session.parentKey, 'dsh:p');
+  db.close();
+});
+
+test('getSession assembles messages, tools, and the archived boolean', () => {  const db = freshDb();
   const detail = getSession(db, 'claude:a');
   assert.equal(detail.session.key, 'claude:a');
   assert.equal(detail.session.archived, false);

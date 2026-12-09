@@ -119,6 +119,37 @@ test('change records carry the session id and the latest message summary', async
   assert.equal(dsh.summary, '好的');
 });
 
+test('child sessions are stored with their parent key', async () => {
+  const { db, config } = setup();
+  const childFile = path.join(
+    config.roots.dsh, 'sessions', 'slug', 'session-child', 'session.v4.jsonl.zstd'
+  );
+  mkdirSync(path.dirname(childFile), { recursive: true });
+  writeDsh(childFile, [
+    {
+      type: 'session', version: 4, id: 'session-child', createdAt: 1795000003000,
+      cwd: '/tmp/dsh', parentSession: 'session-33333333-3333-4333-8333-333333333333',
+      origin: 'subagent', delegationDepth: 1
+    },
+    {
+      type: 'user/message', seq: 1, time: 1795000004000,
+      data: { role: 'user', content: [{ type: 'text', text: '子任务' }], source: { kind: 'user' } }
+    }
+  ]);
+
+  await syncOnce(db, config);
+
+  const parentKey = 'dsh:session-33333333-3333-4333-8333-333333333333';
+  const childKey = 'dsh:session-child';
+  assert.equal(
+    db.prepare('SELECT parent_key AS parentKey FROM sessions WHERE key = ?').get(childKey).parentKey,
+    parentKey
+  );
+  const rows = listSessions(db, { includeHidden: true });
+  assert.equal(rows.find(row => row.key === childKey).parentKey, parentKey);
+  assert.equal(rows.find(row => row.key === parentKey).parentKey, null);
+});
+
 test('second sync with no changes reports everything as unchanged', async () => {
   const { db, config } = setup();
   await syncOnce(db, config);

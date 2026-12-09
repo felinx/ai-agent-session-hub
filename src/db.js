@@ -47,6 +47,7 @@ export function initSchema(db) {
   // instead of parsing payload JSON.
   ensureColumn(db, 'turns', 'prompt_text', 'TEXT');
   ensureColumn(db, 'turns', 'final_text', 'TEXT');
+  ensureColumn(db, 'sessions', 'parent_key', 'TEXT');
   const addedSessionId = ensureColumn(db, 'events', 'session_id', 'TEXT');
   const addedCwd = ensureColumn(db, 'events', 'cwd', 'TEXT');
   if (addedSessionId) {
@@ -226,12 +227,13 @@ export function replaceSession(db, session, messages, sync, {
 
     db.prepare(`
       INSERT INTO sessions (
-        key, agent, native_id, title, cwd, chat_id, created_at, updated_at,
+        key, agent, native_id, title, cwd, chat_id, parent_key, created_at, updated_at,
         source_path, archived, message_count, tokens, extra_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       session.key, session.agent, session.nativeId, session.title,
-      session.cwd ?? null, session.chatId ?? null, session.createdAt ?? null,
+      session.cwd ?? null, session.chatId ?? null, session.parentKey ?? null,
+      session.createdAt ?? null,
       session.updatedAt, session.sourcePath, session.archived ? 1 : 0,
       session.messageCount ?? messages.length, session.tokens ?? null,
       session.extraJson ?? null
@@ -494,8 +496,9 @@ export function pruneEvents(db, {
 
 const SESSION_COLUMNS = `
   key, agent, native_id AS nativeId, title, cwd, chat_id AS chatId,
-  created_at AS createdAt, updated_at AS updatedAt, source_path AS sourcePath,
-  archived, message_count AS messageCount, tokens, extra_json AS extraJson
+  parent_key AS parentKey, created_at AS createdAt, updated_at AS updatedAt,
+  source_path AS sourcePath, archived, message_count AS messageCount, tokens,
+  extra_json AS extraJson
 `;
 
 function toSession(row) {
