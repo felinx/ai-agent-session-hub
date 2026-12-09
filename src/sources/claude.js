@@ -7,9 +7,27 @@ import { isSettled } from '../turns.js';
 
 const SESSION_FILE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/;
+const SESSION_DIR_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SUBAGENT_FILE_RE = /^agent-([0-9a-zA-Z_-]+)\.jsonl$/;
 
 function isMissing(err) {
   return err?.code === 'ENOENT' || err?.code === 'ENOTDIR';
+}
+
+// Subagent transcripts carry no title of their own, but the sidecar meta file records
+// the short description the parent gave the child.
+async function readSubagentTitle(dirPath, agentId) {
+  let meta;
+  try {
+    meta = JSON.parse(await readFile(path.join(dirPath, `agent-${agentId}.meta.json`), 'utf8'));
+  } catch {
+    return undefined;
+  }
+  for (const value of [meta?.description, meta?.agentType]) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
 }
 
 export async function discoverClaude(config) {
@@ -36,6 +54,47 @@ export async function discoverClaude(config) {
     }
 
     for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!SESSION_DIR_RE.test(entry.name)) continue;
+        const parentId = entry.name;
+        const subagentDir = path.join(dirPath, parentId, 'subagents');
+
+        let subFiles;
+        try {
+          subFiles = await readdir(subagentDir, { withFileTypes: true });
+        } catch (err) {
+          if (isMissing(err)) continue;
+          throw err;
+        }
+
+        for (const sub of subFiles) {
+          if (!sub.isFile()) continue;
+          const agentId = SUBAGENT_FILE_RE.exec(sub.name)?.[1];
+          if (!agentId) continue;
+          const sourcePath = path.join(subagentDir, sub.name);
+
+          let stats;
+          try {
+            stats = await stat(sourcePath);
+          } catch (err) {
+            if (isMissing(err)) continue;
+            throw err;
+          }
+
+          discovered.push({
+            agent: 'claude',
+            sourcePath,
+            archived: false,
+            mtimeMs: stats.mtimeMs,
+            size: stats.size,
+            titleHint: await readSubagentTitle(subagentDir, agentId),
+            parentNativeId: parentId,
+            nativeId: `${parentId}/${agentId}`
+          });
+        }
+        continue;
+      }
+
       if (!entry.isFile() || !SESSION_FILE_RE.test(entry.name)) continue;
       const sourcePath = path.join(dirPath, entry.name);
 
@@ -252,7 +311,11 @@ export async function parseClaude(sourcePath, discovery) {
   }
 
   return {
-    nativeId: sessionId ?? path.basename(sourcePath).replace(/\.jsonl$/, ''),
+    // Subagent transcripts repeat the parent's sessionId in every record, so the id
+    // from discovery must win or the child would overwrite the parent's row.
+    nativeId: discovery?.nativeId ??
+      sessionId ?? path.basename(sourcePath).replace(/\.jsonl$/, ''),
+    parentNativeId: discovery?.parentNativeId ?? null,
     title: discovery?.titleHint || deriveTitle(firstUserText),
     cwd,
     createdAt,

@@ -35,7 +35,7 @@ test('skips an incomplete last line without throwing', async () => {
   assert.equal(p.messages.length, 2);
 });
 
-test('custom-title takes precedence and subagent files are ignored', async () => {
+test('custom-title takes precedence and stray files at the project root are ignored', async () => {
   const root = tmp();
   const projectDir = path.join(root, 'projects', 'p1');
   const nativeId = '22222222-2222-4222-8222-222222222222';
@@ -54,6 +54,48 @@ test('custom-title takes precedence and subagent files are ignored', async () =>
 
   const p = await parseClaude(found[0].sourcePath, found[0]);
   assert.equal(p.title, '自定义标题');
+});
+
+test('subagent transcripts under a session directory are indexed with their parent', async () => {
+  const root = tmp();
+  const projectDir = path.join(root, 'projects', 'p1');
+  const parentId = '44444444-4444-4444-8444-444444444444';
+  const subagentDir = path.join(projectDir, parentId, 'subagents');
+  mkdirSync(subagentDir, { recursive: true });
+  copyFileSync(file, path.join(projectDir, `${parentId}.jsonl`));
+
+  const agentId = 'a1b2c3d4e5f607182';
+  const agentFile = path.join(subagentDir, `agent-${agentId}.jsonl`);
+  writeFileSync(agentFile, [
+    JSON.stringify({
+      type: 'user', isSidechain: true, sessionId: parentId,
+      cwd: '/tmp/proj', timestamp: '2026-11-01T00:00:00.000Z',
+      message: { role: 'user', content: '子代理任务' }
+    }),
+    JSON.stringify({
+      type: 'assistant', isSidechain: true, sessionId: parentId,
+      cwd: '/tmp/proj', timestamp: '2026-11-01T00:00:01.000Z',
+      message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: '子代理结果' }] }
+    })
+  ].join('\n'));
+  writeFileSync(
+    path.join(subagentDir, `agent-${agentId}.meta.json`),
+    JSON.stringify({ agentType: 'Explore', description: '探索构建流程', finished: true })
+  );
+
+  const found = await discoverClaude({ roots: { claude: root } });
+  assert.equal(found.length, 2);
+  const child = found.find(entry => entry.nativeId !== parentId);
+  assert.equal(child.nativeId, `${parentId}/${agentId}`);
+  assert.equal(child.parentNativeId, parentId);
+  assert.equal(child.titleHint, '探索构建流程');
+
+  const p = await parseClaude(child.sourcePath, child);
+  // The transcript repeats the parent's sessionId; the child must keep its own id.
+  assert.equal(p.nativeId, `${parentId}/${agentId}`);
+  assert.equal(p.parentNativeId, parentId);
+  assert.equal(p.title, '探索构建流程');
+  assert.equal(p.messages.length, 2);
 });
 
 test('parses oversized tool results', async () => {

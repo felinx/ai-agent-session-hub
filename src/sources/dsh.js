@@ -46,12 +46,12 @@ function firstDecompressedLine(input) {
   });
 }
 
-async function isSubagentSession(sourcePath) {
+async function readSessionHeader(sourcePath) {
   let handle;
   try {
     handle = await open(sourcePath, 'r');
   } catch (err) {
-    if (isMissing(err)) return false;
+    if (isMissing(err)) return null;
     throw err;
   }
   let line;
@@ -62,15 +62,13 @@ async function isSubagentSession(sourcePath) {
   } finally {
     await handle.close();
   }
-  if (!line) return false; // Unreadable headers stay visible so the parse warning still fires.
-  let header;
+  if (!line) return null;
   try {
-    header = JSON.parse(line);
+    const header = JSON.parse(line);
+    return header?.type === 'session' ? header : null;
   } catch {
-    return false;
+    return null;
   }
-  return header?.type === 'session' &&
-    (header.origin === 'subagent' || typeof header.parentSession === 'string');
 }
 
 export async function discoverDsh(config) {
@@ -108,8 +106,8 @@ export async function discoverDsh(config) {
         throw err;
       }
 
-      // Subagent sessions are derived transcripts of a parent session, like Codex forks.
-      if (await isSubagentSession(sourcePath)) continue;
+      // Subagent sessions are derived transcripts; they stay indexed under their parent.
+      const header = await readSessionHeader(sourcePath);
 
       discovered.push({
         agent: 'dsh',
@@ -118,6 +116,7 @@ export async function discoverDsh(config) {
         mtimeMs: stats.mtimeMs,
         size: stats.size,
         chatHint: dir.name.match(LARK_DIR_RE)?.[1],
+        parentNativeId: typeof header?.parentSession === 'string' ? header.parentSession : null,
         nativeId: dir.name
       });
     }
@@ -165,10 +164,12 @@ export async function parseDsh(sourcePath, discovery) {
   const unresolvedCalls = new Set();
 
   let nativeId = discovery?.nativeId;
+  let parentNativeId = discovery?.parentNativeId ?? null;
   let cwd = null;
   let createdAt = null;
   let firstUserText = '';
   let explicitTitle = null;
+  let subagentLabel = null;
   let openTurn = null;
 
   function closeOpenTurn(status, endedAt, finalIndex = null) {
@@ -206,8 +207,14 @@ export async function parseDsh(sourcePath, discovery) {
       case 'session': {
         const info = entry.data ?? entry;
         nativeId = info.id ?? info.sessionId ?? nativeId;
+        if (typeof info.parentSession === 'string') parentNativeId = info.parentSession;
         if (cwd === null && info.cwd) cwd = info.cwd;
         if (createdAt === null) createdAt = toEpochMs(info.createdAt);
+        break;
+      }
+      case 'subagent/descriptor': {
+        // The label is the parent's short description of what this child was asked to do.
+        if (typeof data.label === 'string' && data.label.trim()) subagentLabel = data.label.trim();
         break;
       }
       case 'turn/start': {
@@ -308,7 +315,8 @@ export async function parseDsh(sourcePath, discovery) {
 
   return {
     nativeId: nativeId ?? path.basename(path.dirname(sourcePath)),
-    title: explicitTitle || deriveTitle(firstUserText),
+    parentNativeId,
+    title: subagentLabel || explicitTitle || deriveTitle(firstUserText),
     cwd,
     createdAt,
     messages,

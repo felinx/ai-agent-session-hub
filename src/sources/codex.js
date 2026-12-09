@@ -63,7 +63,8 @@ async function toDiscovered(sourcePath, archived, titles) {
     }
   } catch {}
 
-  if (meta.parent_thread_id || meta.forked_from_id || meta.agent_path) return null;
+  // Subagents and user forks stay indexed; their rollouts point back at the parent
+  // thread. The onboarding checklist is an auxiliary bootstrap session, not a child.
   if (meta.thread_source === 'onboarding_checklist') return null;
 
   let stats;
@@ -76,6 +77,7 @@ async function toDiscovered(sourcePath, archived, titles) {
 
   const nativeId = meta.id || meta.session_id ||
     (path.basename(sourcePath).match(UUID_RE)?.[0] ?? path.basename(sourcePath, '.jsonl'));
+  const parentNativeId = meta.parent_thread_id || meta.forked_from_id || null;
 
   return {
     agent: 'codex',
@@ -84,6 +86,7 @@ async function toDiscovered(sourcePath, archived, titles) {
     mtimeMs: stats.mtimeMs,
     size: stats.size,
     titleHint: titles.get(nativeId),
+    parentNativeId,
     nativeId
   };
 }
@@ -150,6 +153,7 @@ export async function parseCodex(sourcePath, discovery) {
   const unresolvedCalls = new Set();
 
   let nativeId = discovery?.nativeId;
+  let parentNativeId = discovery?.parentNativeId ?? null;
   let cwd = null;
   let createdAt = null;
   let firstUserText = '';
@@ -187,6 +191,7 @@ export async function parseCodex(sourcePath, discovery) {
     if (entry.type === 'session_meta') {
       const meta = entry.payload ?? {};
       nativeId ??= meta.id || meta.session_id;
+      parentNativeId ??= meta.parent_thread_id || meta.forked_from_id || null;
       if (cwd === null && meta.cwd) cwd = meta.cwd;
       if (createdAt === null && meta.timestamp) createdAt = toEpochMs(meta.timestamp);
       continue;
@@ -303,6 +308,7 @@ export async function parseCodex(sourcePath, discovery) {
 
   return {
     nativeId: nativeId ?? path.basename(sourcePath).replace(/\.jsonl$/, ''),
+    parentNativeId,
     title: discovery?.titleHint ||
       deriveTitle(firstUserText, ''),
     cwd,

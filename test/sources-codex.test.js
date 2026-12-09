@@ -30,11 +30,37 @@ test('parseCodex extracts messages, thinking, and tools', async () => {
   assert.deepEqual(p.messages[1].toolResults[0], { callId: 'toolu_1', output: 'a.txt', isError: false });
 });
 
-test('discoverCodex reads index titles and excludes subagents', async () => {
+test('discoverCodex reads index titles', async () => {
   const root = makeRoot({ withIndex: true });
   const files = await discoverCodex({ roots: { codex: root } });
   assert.equal(files.length, 1);
   assert.equal(files[0].titleHint, '检查构建');
+});
+
+test('discoverCodex indexes subagent and forked rollouts with their parent', async () => {
+  const root = makeRoot({ withIndex: true });
+  const dayDir = path.join(root, 'sessions', '2026', '11', '01');
+  copyFileSync(path.join(FIXTURES, 'subagent.jsonl'), path.join(dayDir, 'rollout-child.jsonl'));
+  writeFileSync(path.join(dayDir, 'rollout-fork.jsonl'), JSON.stringify({
+    type: 'session_meta',
+    payload: {
+      id: '55555555-5555-4555-8555-555555555555',
+      session_id: '55555555-5555-4555-8555-555555555555',
+      forked_from_id: '22222222-2222-4222-8222-222222222222',
+      thread_source: 'user',
+      cwd: '/tmp/codex'
+    }
+  }) + '\n');
+
+  const files = await discoverCodex({ roots: { codex: root } });
+  assert.equal(files.length, 3);
+  const byId = new Map(files.map(file => [file.nativeId, file]));
+  assert.equal(byId.get('33333333-3333-4333-8333-333333333333').parentNativeId, 'parent');
+  assert.equal(
+    byId.get('55555555-5555-4555-8555-555555555555').parentNativeId,
+    '22222222-2222-4222-8222-222222222222'
+  );
+  assert.equal(byId.get('22222222-2222-4222-8222-222222222222').parentNativeId, null);
 });
 
 test('discoverCodex excludes onboarding_checklist auxiliary sessions', async () => {

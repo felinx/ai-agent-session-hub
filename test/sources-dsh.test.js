@@ -166,7 +166,7 @@ test('EOF with an unresolved tool call after the settle window is interrupted', 
   assert.equal(stale.turns[0].status, 'interrupted');
 });
 
-test('discoverDsh skips subagent sessions', async () => {
+test('discoverDsh records the parent of subagent sessions', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'session-hub-dsh-'));
   writeSession(root, 'slug', 'session-main', [
     { type: 'session', version: 4, id: 'session-main', createdAt: 1, cwd: '/tmp/dsh' }
@@ -180,5 +180,36 @@ test('discoverDsh skips subagent sessions', async () => {
   ]);
 
   const files = await discoverDsh({ roots: { dsh: root } });
-  assert.deepEqual(files.map(file => file.nativeId), ['session-main']);
+  assert.deepEqual(
+    files
+      .map(file => [file.nativeId, file.parentNativeId ?? null])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+    [
+      ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'session-main'],
+      ['session-main', null]
+    ]
+  );
+});
+
+test('parseDsh uses the subagent label as the title and keeps the parent link', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'session-hub-dsh-'));
+  const file = writeSession(root, 'slug', 'session-child', [
+    {
+      type: 'session', version: 4, id: 'session-child', createdAt: T0, cwd: '/tmp/dsh',
+      parentSession: 'session-main', origin: 'subagent', delegationDepth: 1
+    },
+    {
+      type: 'subagent/descriptor', seq: 1,
+      data: { version: 3, mode: 'continuable', label: '审查渲染层' }
+    },
+    {
+      type: 'user/message', seq: 2, time: T0 + 100,
+      data: { role: 'user', content: [{ type: 'text', text: '你是一个子代理' }], source: { kind: 'user' } }
+    }
+  ]);
+
+  const p = await parseDsh(file);
+  assert.equal(p.nativeId, 'session-child');
+  assert.equal(p.parentNativeId, 'session-main');
+  assert.equal(p.title, '审查渲染层');
 });
