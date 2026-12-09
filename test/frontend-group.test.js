@@ -1,9 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupSessionsByProject } from '../web/group.js';
+import { groupSessionsByProject, nestSessions } from '../web/group.js';
 
 function s(key, cwd, updatedAt) {
   return { key, cwd, updatedAt };
+}
+
+function n(key, parentKey, updatedAt) {
+  return { key, parentKey, updatedAt };
+}
+
+function flatten(nodes) {
+  return nodes.flatMap(node => [node.session.key, ...flatten(node.children)]);
 }
 
 test('groups by cwd and sorts both groups and sessions by most recently updated first', () => {
@@ -49,4 +57,39 @@ test('returns an empty array for empty input and does not modify input order', (
   const input = [s('a1', '/p1', 100), s('a2', '/p1', 200)];
   groupSessionsByProject(input);
   assert.deepEqual(input.map(x => x.key), ['a1', 'a2']);
+});
+
+test('nestSessions puts children under their parent and sorts roots by subtree recency', () => {
+  const trees = nestSessions([
+    n('child', 'parent', 300),
+    n('parent', null, 100),
+    n('root2', null, 200)
+  ]);
+  assert.deepEqual(trees.map(node => node.session.key), ['parent', 'root2']);
+  assert.deepEqual(trees[0].children.map(node => node.session.key), ['child']);
+  assert.deepEqual(trees[0].children[0].children, []);
+});
+
+test('nestSessions sorts siblings by their own subtree recency', () => {
+  const trees = nestSessions([
+    n('parent', null, 100),
+    n('older', 'parent', 150),
+    n('newer', 'parent', 400),
+    n('grandchild', 'older', 500)
+  ]);
+  assert.deepEqual(
+    trees[0].children.map(node => node.session.key),
+    ['older', 'newer']
+  );
+  assert.deepEqual(trees[0].children[0].children.map(node => node.session.key), ['grandchild']);
+});
+
+test('nestSessions keeps children whose parent is not in the list at the root', () => {
+  const trees = nestSessions([n('orphan', 'missing', 300), n('root', null, 100)]);
+  assert.deepEqual(trees.map(node => node.session.key), ['orphan', 'root']);
+});
+
+test('nestSessions survives a parent cycle without losing or duplicating sessions', () => {
+  const trees = nestSessions([n('a', 'c', 100), n('b', 'a', 200), n('c', 'b', 300)]);
+  assert.deepEqual(flatten(trees).sort(), ['a', 'b', 'c']);
 });

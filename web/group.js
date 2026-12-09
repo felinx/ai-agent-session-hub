@@ -41,3 +41,55 @@ export function groupSessionsByProject(sessions) {
 
   return result;
 }
+
+// Nest child sessions (subagents, forks) under the session that spawned them. Nodes are
+// sorted by the most recent activity anywhere in their subtree, so a parent whose child
+// is still working stays near the top. Missing parents and parent cycles fall back to
+// roots so no session disappears from the sidebar.
+export function nestSessions(sessions) {
+  const nodes = new Map();
+  for (const session of sessions) {
+    nodes.set(session.key, { session, children: [] });
+  }
+
+  const parentByKey = new Map();
+  for (const session of sessions) {
+    const parentKey = session.parentKey;
+    if (parentKey && parentKey !== session.key && nodes.has(parentKey)) {
+      parentByKey.set(session.key, parentKey);
+    }
+  }
+
+  for (const key of parentByKey.keys()) {
+    const seen = new Set([key]);
+    let current = parentByKey.get(key);
+    while (current !== undefined) {
+      if (seen.has(current)) {
+        parentByKey.delete(key);
+        break;
+      }
+      seen.add(current);
+      current = parentByKey.get(current);
+    }
+  }
+
+  const roots = [];
+  for (const session of sessions) {
+    const node = nodes.get(session.key);
+    const parentKey = parentByKey.get(session.key);
+    if (parentKey === undefined) roots.push(node);
+    else nodes.get(parentKey).children.push(node);
+  }
+
+  return sortTrees(roots);
+}
+
+function sortTrees(nodes) {
+  for (const node of nodes) {
+    node.children = sortTrees(node.children);
+    node.latest = node.children.reduce(
+      (max, child) => Math.max(max, child.latest), node.session.updatedAt ?? 0
+    );
+  }
+  return nodes.sort((a, b) => b.latest - a.latest);
+}

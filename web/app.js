@@ -1,6 +1,6 @@
 import { renderMarkdown, formatMaybeJson } from './format.js';
 import { widgetFromToolCall } from './widget.js';
-import { groupSessionsByProject } from './group.js';
+import { groupSessionsByProject, nestSessions } from './group.js';
 import { messagePlainText, toolResultPlainText } from './copy.js';
 import { t, resolveLanguage } from './i18n.js';
 import { jumpButtonState, jumpScrollBehavior } from './scroll.js';
@@ -53,6 +53,8 @@ function saveKeySet(key, set) {
 
 // Projects start collapsed; remember which projects the user expanded and which sections they closed manually.
 const expandedProjects = loadKeySet(`${STORAGE_PREFIX}expanded-projects`);
+// Sessions with children (subagents, forks) also start collapsed, individually remembered.
+const expandedChildren = loadKeySet(`${STORAGE_PREFIX}expanded-children`);
 const closedSections = loadKeySet(`${STORAGE_PREFIX}closed-sections`);
 // Compatibility with storage written before the keys were localized: the legacy localized
 // section keys map to the current 'projects' / 'recent'. Kept only to migrate existing data.
@@ -357,9 +359,46 @@ function renderFilters() {
   );
 }
 
-function sessionItem(session) {
+function sessionItem(node) {
+  const session = node.session;
   const title = sessionTitle(session);
-  return el('li', {
+  const children = node.children ?? [];
+  const expanded = expandedChildren.has(session.key);
+
+  let childrenEl = null;
+  const toggle = children.length
+    ? el('button', {
+      class: 'session-toggle',
+      type: 'button',
+      'aria-expanded': expanded ? 'true' : 'false',
+      'aria-label': tr(
+        expanded ? 'session.collapseChildren' : 'session.expandChildren',
+        { count: children.length }
+      ),
+      title: tr(
+        expanded ? 'session.collapseChildren' : 'session.expandChildren',
+        { count: children.length }
+      ),
+      onclick: (event) => {
+        event.stopPropagation();
+        const open = !expandedChildren.has(session.key);
+        if (open) expandedChildren.add(session.key);
+        else expandedChildren.delete(session.key);
+        saveKeySet(`${STORAGE_PREFIX}expanded-children`, expandedChildren);
+        if (childrenEl) childrenEl.hidden = !open;
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.setAttribute('aria-label', tr(
+          open ? 'session.collapseChildren' : 'session.expandChildren',
+          { count: children.length }
+        ));
+        toggle.title = toggle.getAttribute('aria-label');
+      },
+      // Keep Enter/Space on the toggle from opening the session through the row handler.
+      onkeydown: (event) => event.stopPropagation()
+    }, [el('span', { class: 'chevron', html: CHEVRON_ICON })])
+    : null;
+
+  const item = el('li', {
     class: `session-item${state.selected === session.key ? ' active' : ''}`,
     tabindex: '0',
     role: 'button',
@@ -370,11 +409,19 @@ function sessionItem(session) {
     }
   }, [
     el('div', { class: 'session-title-row' }, [
+      ...(toggle ? [toggle] : []),
       agentIcon(session.agent, session.agent),
       el('span', { class: 'session-title', text: title }),
       el('span', { class: 'session-time', text: relativeTime(session.updatedAt) })
     ])
   ]);
+
+  if (children.length) {
+    childrenEl = el('ul', { class: 'session-children', ...(expanded ? {} : { hidden: '' }) },
+      children.map(sessionItem));
+    item.append(childrenEl);
+  }
+  return item;
 }
 
 // Titles stored by versions that wrote a fixed Chinese "untitled session" string.
@@ -431,7 +478,8 @@ function projectNode(group) {
       ]),
       el('span', { class: 'project-name', title: group.cwd || tr('project.uncategorized'), text: projectLabel(group.cwd) })
     ]),
-    el('ul', { class: 'session-list project-sessions' }, group.sessions.map(sessionItem))
+    el('ul', { class: 'session-list project-sessions' },
+      nestSessions(group.sessions).map(sessionItem))
   ]);
   details.addEventListener('toggle', () => {
     if (details.open) expandedProjects.add(key);
@@ -450,7 +498,7 @@ function renderList() {
 
   listEl.append(
     sidebarSection('projects', tr('sidebar.projects'), el('ul', { class: 'project-groups' }, projectGroups)),
-    sidebarSection('recent', tr('sidebar.recent'), el('ul', { class: 'session-list recent-sessions' }, state.sessions.map(sessionItem)))
+    sidebarSection('recent', tr('sidebar.recent'), el('ul', { class: 'session-list recent-sessions' }, nestSessions(state.sessions).map(sessionItem)))
   );
 }
 
@@ -496,7 +544,7 @@ async function loadSessions() {
     renderChips();
     renderFilters();
     const listSignature = state.sessions
-      .map(session => `${session.key}:${session.updatedAt}:${session.title}`)
+      .map(session => `${session.key}:${session.updatedAt}:${session.title}:${session.parentKey ?? ''}`)
       .join('\n');
     if (listSignature !== state.listSignature) {
       state.listSignature = listSignature;
