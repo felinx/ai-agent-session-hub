@@ -366,6 +366,19 @@ function sessionItem(node) {
   const expanded = expandedChildren.has(session.key);
 
   let childrenEl = null;
+  const setChildrenOpen = (open) => {
+    if (open) expandedChildren.add(session.key);
+    else expandedChildren.delete(session.key);
+    saveKeySet(`${STORAGE_PREFIX}expanded-children`, expandedChildren);
+    if (childrenEl) childrenEl.hidden = !open;
+    if (!toggle) return;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.setAttribute('aria-label', tr(
+      open ? 'session.collapseChildren' : 'session.expandChildren',
+      { count: children.length }
+    ));
+    toggle.title = toggle.getAttribute('aria-label');
+  };
   const toggle = children.length
     ? el('button', {
       class: 'session-toggle',
@@ -381,22 +394,18 @@ function sessionItem(node) {
       ),
       onclick: (event) => {
         event.stopPropagation();
-        const open = !expandedChildren.has(session.key);
-        if (open) expandedChildren.add(session.key);
-        else expandedChildren.delete(session.key);
-        saveKeySet(`${STORAGE_PREFIX}expanded-children`, expandedChildren);
-        if (childrenEl) childrenEl.hidden = !open;
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        toggle.setAttribute('aria-label', tr(
-          open ? 'session.collapseChildren' : 'session.expandChildren',
-          { count: children.length }
-        ));
-        toggle.title = toggle.getAttribute('aria-label');
+        setChildrenOpen(!expandedChildren.has(session.key));
       },
       // Keep Enter/Space on the toggle from opening the session through the row handler.
       onkeydown: (event) => event.stopPropagation()
     }, [el('span', { class: 'chevron', html: CHEVRON_ICON })])
     : null;
+
+  const openFromRow = () => {
+    // Toggling on row click means the whole parent row expands/collapses, not just the arrow.
+    if (children.length) setChildrenOpen(!expandedChildren.has(session.key));
+    openSession(session.key);
+  };
 
   const item = el('li', {
     class: `session-item${state.selected === session.key ? ' active' : ''}`,
@@ -406,12 +415,12 @@ function sessionItem(node) {
     onclick: (event) => {
       // Stop nested child rows from opening their parent after opening themselves.
       event.stopPropagation();
-      openSession(session.key);
+      openFromRow();
     },
     onkeydown: (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.stopPropagation();
-        openSession(session.key);
+        openFromRow();
       }
     }
   }, [
