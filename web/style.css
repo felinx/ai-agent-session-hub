@@ -390,6 +390,15 @@ body {
   background: #e4e6e9;
 }
 
+.session-toggle-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
 .session-toggle {
   display: inline-flex;
   align-items: center;
@@ -398,7 +407,6 @@ body {
   width: 14px;
   height: 14px;
   padding: 0;
-  margin-left: -2px;
   border: none;
   border-radius: 4px;
   background: transparent;

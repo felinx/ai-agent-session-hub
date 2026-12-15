@@ -403,16 +403,24 @@ function sessionItem(node) {
     tabindex: '0',
     role: 'button',
     title,
-    onclick: () => openSession(session.key),
+    onclick: (event) => {
+      // Stop nested child rows from opening their parent after opening themselves.
+      event.stopPropagation();
+      openSession(session.key);
+    },
     onkeydown: (event) => {
-      if (event.key === 'Enter' || event.key === ' ') openSession(session.key);
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.stopPropagation();
+        openSession(session.key);
+      }
     }
   }, [
     el('div', { class: 'session-title-row' }, [
-      ...(toggle ? [toggle] : []),
       agentIcon(session.agent, session.agent),
       el('span', { class: 'session-title', text: title }),
-      el('span', { class: 'session-time', text: relativeTime(session.updatedAt) })
+      el('span', { class: 'session-time', text: relativeTime(session.updatedAt) }),
+      // Always reserve the trailing slot so times line up whether or not a row has a toggle.
+      el('span', { class: 'session-toggle-slot' }, toggle ? [toggle] : [])
     ])
   ]);
 
